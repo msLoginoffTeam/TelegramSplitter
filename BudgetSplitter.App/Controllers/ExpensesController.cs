@@ -29,7 +29,7 @@ namespace BudgetSplitter.App.Controllers
         }
 
         /// <summary>
-        /// Retrieves all confirmed expenses in the group, optionally filtered by a specific user.
+        /// Retrieves all expenses in the group, including unfinished drafts.
         /// </summary>
         /// <param name="groupId">ID of the group.</param>
         /// <param name="userId">Optional user ID to filter expenses by payer.</param>

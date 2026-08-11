@@ -7,7 +7,7 @@ namespace BudgetSplitter.App.Services.ExpenseService;
 public interface IExpenseService
 {
     Task<IEnumerable<ExpenseResponseDto>>
-        GetGroupExpensesAsync(Guid groupId, bool includeDrafts = false);
+        GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true);
 
     // детали одной траты (со списком долей)
     Task<ExpenseResponseDto>

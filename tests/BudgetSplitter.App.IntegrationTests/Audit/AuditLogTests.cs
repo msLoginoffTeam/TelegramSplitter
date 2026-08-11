@@ -99,7 +99,11 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
                 Title = "Updated expense",
                 TotalAmount = 100,
                 PayerId = ownerId,
-                Shares = [new ExpenseShareCreateDto { UserId = memberId, Amount = 40 }]
+                Shares =
+                [
+                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 60 },
+                    new ExpenseShareCreateDto { UserId = memberId, Amount = 40 }
+                ]
             })
         };
         request.Headers.Add(

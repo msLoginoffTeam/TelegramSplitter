@@ -13,12 +13,14 @@ public class BalanceService : IBalanceService
     public async Task<BalanceResponseDto> GetBalancesAsync(Guid groupId)
     {
         var creditByCreator = await _db.Expenses
-            .Where(e => e.GroupId == groupId)
+            .Where(e => e.GroupId == groupId && !e.IsDraft)
             .Select(e => new
             {
                 Creator = e.PayerId,
-                CreditPart = e.TotalAmount
-                             - e.Shares.Single(s => s.UserId == e.PayerId).Amount
+                CreditPart = e.TotalAmount - (
+                    e.Shares.Where(s => s.UserId == e.PayerId)
+                        .Select(s => (decimal?)s.Amount)
+                        .FirstOrDefault() ?? 0m)
             })
             .GroupBy(x => x.Creator)
             .Select(g => new { UserId = g.Key, Credit = g.Sum(x => x.CreditPart) })
@@ -26,6 +28,7 @@ public class BalanceService : IBalanceService
 
         var owesByUser = await _db.ExpenseShares
             .Where(es => es.Expense.GroupId == groupId
+                         && !es.Expense.IsDraft
                          && es.UserId != es.Expense.PayerId)
             .GroupBy(es => es.UserId)
             .Select(g => new { UserId = g.Key, Owes = g.Sum(es => es.Amount) })

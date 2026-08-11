@@ -9,5 +9,9 @@ public class UpdateExpenseRequestDto
     public string? Description { get; set; }
     public decimal TotalAmount { get; set; }
     public Guid PayerId { get; set; }
+    /// <summary>
+    /// Explicitly assigned shares, including the payer when they have a share.
+    /// The server derives draft status from the difference between this sum and TotalAmount.
+    /// </summary>
     public List<ExpenseShareCreateDto> Shares { get; set; } = new();
 }

@@ -77,23 +77,17 @@ namespace BudgetSplitter.App.Services.PaymentService;
                     .FirstOrDefaultAsync(e => e.Id == dto.ExpenseId && e.GroupId == groupId)
                     ?? throw new NotFoundException($"Expense {dto.ExpenseId} not found in group {groupId}");
         
-                var share = expense.Shares.FirstOrDefault(s => s.UserId == dto.FromUserId)
-                            ?? throw new BadRequestException(
-                                  $"User {dto.FromUserId} has no share in expense {dto.ExpenseId}");
+                if (expense.Shares.All(share => share.UserId != dto.FromUserId))
+                {
+                    throw new BadRequestException(
+                        $"User {dto.FromUserId} has no share in expense {dto.ExpenseId}");
+                }
 
                 if (dto.FromUserId == expense.PayerId)
                 {
                     throw new BadRequestException("Payer cannot create a payment to themselves.");
                 }
         
-                var paidSum = await _db.Payments
-                    .Where(p => p.ExpenseId == dto.ExpenseId && p.FromUserId == dto.FromUserId)
-                    .SumAsync(p => p.Amount);
-        
-                if (paidSum + dto.Amount > share.Amount)
-                    throw new BadRequestException(
-                        $"Payment ({dto.Amount}) exceeds remaining debt ({share.Amount - paidSum})");
-
                 var payment = new Payment
                 {
                     GroupId = groupId,
@@ -187,18 +181,12 @@ namespace BudgetSplitter.App.Services.PaymentService;
                  {
                      await LockExpenseAsync(expenseId);
                      await _db.Entry(payment).ReloadAsync();
-                     var share = await _db.ExpenseShares
-                         .FirstOrDefaultAsync(s => s.ExpenseId == expenseId && s.UserId == payment.FromUserId)
-                         ?? throw new BadRequestException("Share not found");
+                     if (!await _db.ExpenseShares.AnyAsync(
+                             share => share.ExpenseId == expenseId && share.UserId == payment.FromUserId))
+                     {
+                         throw new BadRequestException("Share not found");
+                     }
         
-                     var paidSum = await _db.Payments
-                         .Where(p => p.ExpenseId == expenseId && p.FromUserId == payment.FromUserId)
-                         .SumAsync(p => p.Amount);
-        
-                     var newSum = paidSum - payment.Amount + dto.Amount;
-                     if (newSum > share.Amount)
-                         throw new BadRequestException(
-                             $"Updated payment ({dto.Amount}) exceeds remaining debt ({share.Amount - (paidSum - payment.Amount)})");
                  }
         
                 payment.Amount = dto.Amount;

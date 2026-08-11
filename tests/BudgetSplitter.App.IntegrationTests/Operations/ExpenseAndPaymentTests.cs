@@ -13,7 +13,7 @@ namespace BudgetSplitter.App.IntegrationTests.Operations;
 public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : IntegrationTestBase(database)
 {
     [Fact]
-    public async Task CreateExpense_StoresAuthorPayerAndBalancedShares()
+    public async Task CreateExpense_StoresExplicitFullyDistributedShares()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
         var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
@@ -23,7 +23,11 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             Title = "Dinner",
             TotalAmount = 100,
             PayerId = ownerId,
-            Shares = [new ExpenseShareCreateDto { UserId = memberId, Amount = 30 }]
+            Shares =
+            [
+                new ExpenseShareCreateDto { UserId = ownerId, Amount = 70 },
+                new ExpenseShareCreateDto { UserId = memberId, Amount = 30 }
+            ]
         };
 
         using var response = await SendAuthenticatedAsync(
@@ -37,6 +41,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         var expense = await db.Expenses.Include(expense => expense.Shares).SingleAsync();
         Assert.Equal(memberId, expense.CreatedByUserId);
         Assert.Equal(ownerId, expense.PayerId);
+        Assert.False(expense.IsDraft);
         Assert.Equal(100, expense.Shares.Sum(share => share.Amount));
         Assert.Contains(expense.Shares, share => share.UserId == ownerId && share.Amount == 70);
         Assert.Contains(expense.Shares, share => share.UserId == memberId && share.Amount == 30);
@@ -95,7 +100,147 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     }
 
     [Fact]
-    public async Task ExpenseParticipants_CannotModifyOrRemovePayerShare()
+    public async Task DraftExpense_ExcludesItsSharesUntilFullyDistributedButKeepsRecordedPayments()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
+        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+
+        using var createResponse = await SendAuthenticatedAsync(
+            HttpMethod.Post,
+            $"/api/groups/{data.GroupId}/expenses",
+            GroupTestTelegramIds.Owner,
+            JsonContent.Create(new CreateExpenseRequestDto
+            {
+                Title = "Не до конца распределено",
+                TotalAmount = 100,
+                PayerId = ownerId,
+                Shares =
+                [
+                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 20 },
+                    new ExpenseShareCreateDto { UserId = memberId, Amount = 30 }
+                ]
+            }));
+        var draft = await createResponse.Content.ReadFromJsonAsync<ExpenseResponseDto>();
+
+        Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
+        Assert.NotNull(draft);
+        Assert.True(draft.IsDraft);
+        Assert.Equal(50, draft.Shares.Sum(share => share.Amount));
+        Assert.All(await GetBalancesAsync(data.GroupId), balance => Assert.Equal(0, balance.Balance));
+
+        using var listResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/expenses",
+            GroupTestTelegramIds.Member);
+        var expenses = await listResponse.Content.ReadFromJsonAsync<List<ExpenseResponseDto>>();
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+        Assert.Contains(expenses!, expense => expense.Id == draft.Id && expense.IsDraft);
+
+        using var paymentResponse = await SendAuthenticatedAsync(
+            HttpMethod.Post,
+            $"/api/groups/{data.GroupId}/payments/expense",
+            GroupTestTelegramIds.Member,
+            JsonContent.Create(new CreatePaymentForExpenseRequestDto
+            {
+                ExpenseId = draft.Id,
+                FromUserId = memberId,
+                Amount = 50
+            }));
+        Assert.Equal(HttpStatusCode.OK, paymentResponse.StatusCode);
+
+        var balancesAfterPayment = await GetBalancesAsync(data.GroupId);
+        Assert.Equal(-50, balancesAfterPayment.Single(balance => balance.UserId == ownerId).Balance);
+        Assert.Equal(50, balancesAfterPayment.Single(balance => balance.UserId == memberId).Balance);
+
+        using var updateResponse = await SendAuthenticatedAsync(
+            HttpMethod.Put,
+            $"/api/groups/{data.GroupId}/expenses/{draft.Id}",
+            GroupTestTelegramIds.Owner,
+            JsonContent.Create(new UpdateExpenseRequestDto
+            {
+                Title = draft.Title,
+                TotalAmount = 100,
+                PayerId = ownerId,
+                Shares =
+                [
+                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 20 },
+                    new ExpenseShareCreateDto { UserId = memberId, Amount = 80 }
+                ]
+            }));
+        var completedExpense = await updateResponse.Content.ReadFromJsonAsync<ExpenseResponseDto>();
+
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        Assert.NotNull(completedExpense);
+        Assert.False(completedExpense.IsDraft);
+        var completedBalances = await GetBalancesAsync(data.GroupId);
+        Assert.Equal(30, completedBalances.Single(balance => balance.UserId == ownerId).Balance);
+        Assert.Equal(-30, completedBalances.Single(balance => balance.UserId == memberId).Balance);
+    }
+
+    [Fact]
+    public async Task ExpensePayment_OverpaymentIsAllowedAndBecomesGroupCredit()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
+        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var expenseId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            ownerId,
+            ownerId,
+            [(ownerId, 70), (memberId, 30)]);
+
+        using var paymentResponse = await SendAuthenticatedAsync(
+            HttpMethod.Post,
+            $"/api/groups/{data.GroupId}/payments/expense",
+            GroupTestTelegramIds.Member,
+            JsonContent.Create(new CreatePaymentForExpenseRequestDto
+            {
+                ExpenseId = expenseId,
+                FromUserId = memberId,
+                Amount = 50
+            }));
+        Assert.Equal(HttpStatusCode.OK, paymentResponse.StatusCode);
+
+        using var expenseResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/expenses/{expenseId}",
+            GroupTestTelegramIds.Member);
+        var expense = await expenseResponse.Content.ReadFromJsonAsync<ExpenseResponseDto>();
+
+        Assert.NotNull(expense);
+        var memberShare = expense.Shares.Single(share => share.UserId == memberId);
+        Assert.True(memberShare.IsPaid);
+        Assert.True(memberShare.IsPaidByPayments);
+        Assert.Equal(50, memberShare.PaidAmount);
+        Assert.Equal(20, memberShare.OverpaymentAmount);
+
+        var balances = await GetBalancesAsync(data.GroupId);
+        Assert.Equal(-20, balances.Single(balance => balance.UserId == ownerId).Balance);
+        Assert.Equal(20, balances.Single(balance => balance.UserId == memberId).Balance);
+
+        using var updateResponse = await SendAuthenticatedAsync(
+            HttpMethod.Put,
+            $"/api/groups/{data.GroupId}/expenses/{expenseId}",
+            GroupTestTelegramIds.Owner,
+            JsonContent.Create(new UpdateExpenseRequestDto
+            {
+                Title = "Уменьшенная доля при переплате",
+                TotalAmount = 100,
+                PayerId = ownerId,
+                Shares =
+                [
+                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 80 },
+                    new ExpenseShareCreateDto { UserId = memberId, Amount = 20 }
+                ]
+            }));
+
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExpenseParticipants_UseExplicitSharesAndCanReturnExpenseToDraft()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
         var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
@@ -117,8 +262,16 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             $"/api/groups/{data.GroupId}/expenses/{expenseId}/participants/{ownerId}",
             GroupTestTelegramIds.Member);
 
-        Assert.Equal(HttpStatusCode.BadRequest, updateResponse.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, removeResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, removeResponse.StatusCode);
+
+        await using var db = GroupTestData.CreateDbContext(Database);
+        var expense = await db.Expenses
+            .Include(candidate => candidate.Shares)
+            .SingleAsync(candidate => candidate.Id == expenseId);
+        Assert.True(expense.IsDraft);
+        Assert.DoesNotContain(expense.Shares, share => share.UserId == ownerId);
+        Assert.Contains(expense.Shares, share => share.UserId == memberId && share.Amount == 30);
     }
 
     [Fact]

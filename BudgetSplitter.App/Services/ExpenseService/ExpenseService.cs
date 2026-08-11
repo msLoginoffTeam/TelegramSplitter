@@ -14,10 +14,10 @@ public class ExpenseService : IExpenseService
     private readonly AppDbContext _db;
     public ExpenseService(AppDbContext db) => _db = db;
 
-    public async Task<IEnumerable<ExpenseResponseDto>> GetGroupExpensesAsync(Guid groupId, bool includeDrafts = false)
+    public async Task<IEnumerable<ExpenseResponseDto>> GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true)
     {
         var expenses = await _db.Expenses
-            .Where(e => e.GroupId == groupId)
+            .Where(e => e.GroupId == groupId && (includeDrafts || !e.IsDraft))
             .Include(expense => expense.Payer)
             .Include(expense => expense.Shares).ThenInclude(share => share.User)
             .Include(expense => expense.Payments)
@@ -49,11 +49,6 @@ public class ExpenseService : IExpenseService
         var description = NormalizeDescription(dto.Description);
 
         var shareUserIds = dto.Shares.Select(share => share.UserId).ToArray();
-        if (shareUserIds.Contains(dto.PayerId))
-        {
-            throw new BadRequestException("Payer must not be duplicated in expense shares.");
-        }
-
         if (shareUserIds.Distinct().Count() != shareUserIds.Length)
         {
             throw new BadRequestException("An expense can contain only one share per participant.");
@@ -82,7 +77,7 @@ public class ExpenseService : IExpenseService
             PayerId = dto.PayerId,
             CreatedByUserId = createdByUserId,
             CreatedAt = DateTime.UtcNow,
-            IsDraft = dto.IsDraft
+            IsDraft = sharesTotal < dto.TotalAmount
         };
         _db.Expenses.Add(expense);
 
@@ -95,14 +90,6 @@ public class ExpenseService : IExpenseService
                 Amount = s.Amount
             });
         }
-
-        var remainder = expense.TotalAmount - sharesTotal;
-        _db.ExpenseShares.Add(new ExpenseShare
-        {
-            ExpenseId = expense.Id,
-            UserId = expense.PayerId,
-            Amount = remainder
-        });
 
         await _db.SaveChangesAsync();
 
@@ -164,11 +151,6 @@ public class ExpenseService : IExpenseService
         var description = NormalizeDescription(dto.Description);
 
         var shareUserIds = dto.Shares.Select(share => share.UserId).ToArray();
-        if (shareUserIds.Contains(dto.PayerId))
-        {
-            throw new BadRequestException("Payer must not be duplicated in expense shares.");
-        }
-
         if (shareUserIds.Distinct().Count() != shareUserIds.Length)
         {
             throw new BadRequestException("An expense can contain only one share per participant.");
@@ -209,11 +191,10 @@ public class ExpenseService : IExpenseService
             var sharesByUserId = dto.Shares.ToDictionary(share => share.UserId, share => share.Amount);
             foreach (var paymentsBySender in expense.Payments.GroupBy(payment => payment.FromUserId))
             {
-                var paidAmount = paymentsBySender.Sum(payment => payment.Amount);
-                if (!sharesByUserId.TryGetValue(paymentsBySender.Key, out var updatedShare) || updatedShare < paidAmount)
+                if (!sharesByUserId.ContainsKey(paymentsBySender.Key))
                 {
                     throw new BadRequestException(
-                        "Expense participant share cannot be removed or reduced below payments already recorded for it.");
+                        "Expense participant with recorded payments cannot be removed.");
                 }
             }
 
@@ -221,9 +202,9 @@ public class ExpenseService : IExpenseService
             expense.Description = description;
             expense.TotalAmount = dto.TotalAmount;
             expense.PayerId = dto.PayerId;
+            expense.IsDraft = sharesTotal < dto.TotalAmount;
 
             var targetAmountsByUserId = dto.Shares.ToDictionary(share => share.UserId, share => share.Amount);
-            targetAmountsByUserId[dto.PayerId] = expense.TotalAmount - sharesTotal;
             var existingSharesByUserId = expense.Shares.ToDictionary(share => share.UserId);
 
             foreach (var existingShare in expense.Shares.Where(share => !targetAmountsByUserId.ContainsKey(share.UserId)))
@@ -269,8 +250,13 @@ public class ExpenseService : IExpenseService
     public async Task ConfirmExpenseAsync(Guid groupId, Guid expenseId)
     {
         var expense = await _db.Expenses
+            .Include(candidate => candidate.Shares)
             .FirstOrDefaultAsync(e => e.GroupId == groupId && e.Id == expenseId);
         if (expense == null) throw new NotFoundException($"Expense {expenseId} not found in group {groupId}");
+        if (expense.Shares.Sum(share => share.Amount) != expense.TotalAmount)
+        {
+            throw new BadRequestException("Expense cannot be confirmed until its shares equal the total amount.");
+        }
         expense.IsDraft = false;
         await _db.SaveChangesAsync();
     }
@@ -310,13 +296,13 @@ public class ExpenseService : IExpenseService
                 throw new BadRequestException($"User {share.UserId} is already a participant of expense {expenseId}");
 
             var sumExisting = await _db.ExpenseShares
-                .Where(s => s.ExpenseId == expenseId && s.UserId != expense.PayerId)
+                .Where(s => s.ExpenseId == expenseId)
                 .SumAsync(s => s.Amount);
 
-            var totalOthers = sumExisting + share.Amount;
-            if (totalOthers > expense.TotalAmount)
+            var sharesTotal = sumExisting + share.Amount;
+            if (sharesTotal > expense.TotalAmount)
                 throw new BadRequestException(
-                    $"Сумма долей ({totalOthers}) превышает общую сумму {expense.TotalAmount}");
+                    $"Сумма долей ({sharesTotal}) превышает общую сумму {expense.TotalAmount}");
 
             _db.ExpenseShares.Add(new ExpenseShare
             {
@@ -325,23 +311,7 @@ public class ExpenseService : IExpenseService
                 Amount = share.Amount
             });
 
-            var remainder = expense.TotalAmount - totalOthers;
-            var payerShare = await _db.ExpenseShares
-                .FirstOrDefaultAsync(s => s.ExpenseId == expenseId && s.UserId == expense.PayerId);
-
-            if (payerShare == null)
-            {
-                _db.ExpenseShares.Add(new ExpenseShare
-                {
-                    ExpenseId = expenseId,
-                    UserId = expense.PayerId,
-                    Amount = remainder
-                });
-            }
-            else
-            {
-                payerShare.Amount = remainder;
-            }
+            expense.IsDraft = sharesTotal < expense.TotalAmount;
 
             await _db.SaveChangesAsync();
         });
@@ -365,47 +335,17 @@ public class ExpenseService : IExpenseService
                 throw new BadRequestException("Wrong group");
 
             var expense = share.Expense;
-            if (share.UserId == expense.PayerId)
-            {
-                throw new BadRequestException("Payer share is calculated automatically and cannot be updated directly.");
-            }
-
-            var paidAmount = await _db.Payments
-                .Where(payment => payment.ExpenseId == expenseId && payment.FromUserId == share.UserId)
-                .SumAsync(payment => payment.Amount);
-            if (paidAmount > shareDto.Amount)
-            {
-                throw new BadRequestException("Participant share cannot be less than payments already recorded for it.");
-            }
-
             var sumOthers = await _db.ExpenseShares
-                .Where(x => x.ExpenseId == expenseId && x.UserId != expense.PayerId)
+                .Where(x => x.ExpenseId == expenseId && x.UserId != share.UserId)
                 .SumAsync(x => x.Amount);
 
-            sumOthers = sumOthers - share.Amount + shareDto.Amount;
-            share.Amount = shareDto.Amount;
-
-            if (sumOthers > expense.TotalAmount)
+            var sharesTotal = sumOthers + shareDto.Amount;
+            if (sharesTotal > expense.TotalAmount)
                 throw new BadRequestException(
-                    $"Сумма долей ({sumOthers}) превышает общую сумму {expense.TotalAmount}");
+                    $"Сумма долей ({sharesTotal}) превышает общую сумму {expense.TotalAmount}");
 
-            var remainder = expense.TotalAmount - sumOthers;
-            var payerShare = await _db.ExpenseShares
-                .FirstOrDefaultAsync(x => x.ExpenseId == expenseId && x.UserId == expense.PayerId);
-
-            if (payerShare == null)
-            {
-                _db.ExpenseShares.Add(new ExpenseShare
-                {
-                    ExpenseId = expenseId,
-                    UserId = expense.PayerId,
-                    Amount = remainder
-                });
-            }
-            else
-            {
-                payerShare.Amount = remainder;
-            }
+            share.Amount = shareDto.Amount;
+            expense.IsDraft = sharesTotal < expense.TotalAmount;
 
             await _db.SaveChangesAsync();
         });
@@ -428,11 +368,6 @@ public class ExpenseService : IExpenseService
                 throw new NotFoundException($"Expense {expenseId} not found in group {groupId}");
             }
 
-            if (share.UserId == share.Expense.PayerId)
-            {
-                throw new BadRequestException("Payer share cannot be removed from an expense.");
-            }
-
             var paidAmount = await _db.Payments
                 .Where(payment => payment.ExpenseId == expenseId && payment.FromUserId == userId)
                 .SumAsync(payment => payment.Amount);
@@ -441,30 +376,14 @@ public class ExpenseService : IExpenseService
                 throw new BadRequestException("Participant with recorded payments cannot be removed from an expense.");
             }
 
-            _db.ExpenseShares.Remove(share);
-
             var expense = share.Expense;
-            var sumOthers = await _db.ExpenseShares
-                .Where(x => x.ExpenseId == expenseId && x.UserId != expense.PayerId)
+            var currentSharesTotal = await _db.ExpenseShares
+                .Where(x => x.ExpenseId == expenseId)
                 .SumAsync(x => x.Amount);
+            var sharesTotal = currentSharesTotal - share.Amount;
 
-            var remainder = expense.TotalAmount - sumOthers;
-            var payerShare = await _db.ExpenseShares
-                .FirstOrDefaultAsync(x => x.ExpenseId == expenseId && x.UserId == expense.PayerId);
-
-            if (payerShare == null)
-            {
-                _db.ExpenseShares.Add(new ExpenseShare
-                {
-                    ExpenseId = expenseId,
-                    UserId = expense.PayerId,
-                    Amount = remainder
-                });
-            }
-            else
-            {
-                payerShare.Amount = remainder;
-            }
+            _db.ExpenseShares.Remove(share);
+            expense.IsDraft = sharesTotal < expense.TotalAmount;
 
             await _db.SaveChangesAsync();
         });
@@ -584,6 +503,10 @@ public class ExpenseService : IExpenseService
                     DisplayName = share.User.DisplayName,
                     Username = share.User.Username,
                     Amount = share.Amount,
+                    PaidAmount = paidAmount,
+                    OverpaymentAmount = share.UserId == expense.PayerId
+                        ? 0m
+                        : Math.Max(0m, paidAmount - share.Amount),
                     IsPaid = ExpenseShareSettlement.IsSettled(
                         share.UserId,
                         expense.PayerId,
