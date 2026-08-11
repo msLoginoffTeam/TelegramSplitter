@@ -41,4 +41,31 @@ Create one **organization-level** runner under `msLoginoffTeam` (Organization Se
 
 ## Backups
 
-Before inviting real users, configure a scheduled `pg_dump` from the `db` container to a folder outside the Docker volume and ensure that folder is backed up. The named volume protects against container recreation, but not against disk loss or accidental host deletion.
+Production uses a logical PostgreSQL dump in `custom` format (`pg_dump -Fc`). It is created from the running `db` container without stopping the application and verified with `pg_restore --list` before being copied to the Windows host.
+
+The backup task does not use the GitHub Actions `_work` directory: that directory is an ephemeral checkout. During each backend deployment `scripts/deploy-production.ps1` copies the versioned scripts to the permanent path `C:\SplitterOps`. The backup script discovers the production database by Docker Compose labels, so it does not need the database password or a compose file path.
+
+### One-time setup
+
+1. Create a host folder for dumps, for example `C:\Users\MaximLoginov\SplitterBackups`.
+2. Deploy this backend revision once, so `C:\SplitterOps\backup-production-postgres.ps1` exists.
+3. From a normal PowerShell session under the same Windows user that runs Docker Desktop, register the 08:00 daily task with one command:
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\SplitterOps\install-production-backup-task.ps1
+   ```
+4. In Task Scheduler, open `SplitterPostgresBackup` and click **Run** once. A file named `splitterdb_YYYY-MM-DD_HH-mm-ss.dump` must appear in the backup folder.
+
+The task is configured to start as soon as possible after a missed 08:00 run and retries up to three times every ten minutes. It runs while the Windows session is locked; after a full reboot it will run after the first sign-in, when Docker Desktop is available.
+
+### Retention
+
+The script automatically retains:
+
+- all dumps for the latest 3 calendar days;
+- one newest dump per week for the latest 4 weeks;
+- one newest dump per month for the latest 6 months.
+
+All other `splitterdb_*.dump` files in that folder are removed. It never deletes unrelated files.
+
+At least once after real data appears, practice restoring a copy into a disposable PostgreSQL container. A dump is useful only if restoration works. The backup protects against bad migrations, accidental deletion and Docker volume loss on this PC; it does not protect against loss of the PC or its disk. Copy the backup folder to another machine/cloud storage later for that level of protection.

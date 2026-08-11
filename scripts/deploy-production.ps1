@@ -32,3 +32,9 @@ docker compose -f compose.production.yml up -d --build --remove-orphans
 if ($LASTEXITCODE -ne 0) {
     throw "Backend deployment failed."
 }
+
+$operationsDirectory = "C:\SplitterOps"
+New-Item -ItemType Directory -Path $operationsDirectory -Force | Out-Null
+foreach ($scriptName in @("backup-production-postgres.ps1", "install-production-backup-task.ps1")) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $scriptName) -Destination (Join-Path $operationsDirectory $scriptName) -Force
+}

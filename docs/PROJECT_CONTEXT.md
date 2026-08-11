@@ -93,6 +93,8 @@ Frontend не пишет API-контракты вручную: OpenAPI snapshot
 
 Для production есть отдельный `compose.production.yml`: API и frontend соединяются внешней Docker-сетью `splitter-internal`, PostgreSQL не публикуется, frontend получает публичный HTTPS только через Tailscale Funnel. Push в `main` после тестов разворачивается self-hosted GitHub Actions runner с label `splitter-prod`. Полная инструкция: `docs/DEPLOYMENT_WINDOWS.md`.
 
+Логические backups production PostgreSQL выполняются Windows Task Scheduler из `C:\SplitterOps\backup-production-postgres.ps1`; этот постоянный путь обновляется backend-deploy'ем и не зависит от runner `_work`. Архивы `pg_dump -Fc` сохраняются на host вне Docker volume и ротируются по схеме 3 daily / 4 weekly / 6 monthly. Инструкция и путь к восстановлению: `docs/DEPLOYMENT_WINDOWS.md`.
+
 ## Направление реализации
 
 1. Изменения backend и frontend сейчас ведутся прямо в `main`.
