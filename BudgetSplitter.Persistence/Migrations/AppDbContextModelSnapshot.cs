@@ -86,12 +86,18 @@ namespace Persistence.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Description")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsDraft")
                         .HasColumnType("boolean");
@@ -111,7 +117,8 @@ namespace Persistence.Migrations
 
                     b.HasIndex("CreatedByUserId");
 
-                    b.HasIndex("GroupId");
+                    b.HasIndex("GroupId")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("PayerId");
 
@@ -251,6 +258,12 @@ namespace Persistence.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DeletedWithExpenseId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Description")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
@@ -263,6 +276,9 @@ namespace Persistence.Migrations
 
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("timestamp with time zone");
@@ -278,7 +294,8 @@ namespace Persistence.Migrations
 
                     b.HasIndex("FromUserId");
 
-                    b.HasIndex("GroupId");
+                    b.HasIndex("GroupId")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("ToUserId");
 

@@ -34,6 +34,13 @@ public class Expense
 
     public bool IsDraft { get; set; } = true;
 
+    /// <summary>
+    /// Deleted expenses are retained for audit and a future restore flow, but excluded from normal queries.
+    /// </summary>
+    public bool IsDeleted { get; set; }
+
+    public DateTime? DeletedAtUtc { get; set; }
+
     public ICollection<ExpenseShare> Shares { get; set; } = new List<ExpenseShare>();
     public ICollection<Payment> Payments { get; set; } = new List<Payment>();
 }

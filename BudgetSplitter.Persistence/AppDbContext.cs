@@ -107,6 +107,8 @@ namespace Persistence
             {
                 b.HasKey(e => e.Id);
                 b.Property(e => e.Description).HasMaxLength(1000);
+                b.HasQueryFilter(e => !e.IsDeleted);
+                b.HasIndex(e => e.GroupId).HasFilter("\"IsDeleted\" = false");
                 b.ToTable(table =>
                 {
                     table.HasCheckConstraint("CK_Expenses_TotalAmount_Positive", "\"TotalAmount\" > 0");
@@ -156,6 +158,8 @@ namespace Persistence
             {
                 b.HasKey(p => p.Id);
                 b.Property(p => p.Description).HasMaxLength(1000);
+                b.HasQueryFilter(p => !p.IsDeleted);
+                b.HasIndex(p => p.GroupId).HasFilter("\"IsDeleted\" = false");
                 b.ToTable(table =>
                 {
                     table.HasCheckConstraint("CK_Payments_Amount_Positive", "\"Amount\" > 0");

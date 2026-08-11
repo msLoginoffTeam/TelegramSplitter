@@ -33,6 +33,19 @@ public class Payment
     public Guid? ExpenseId { get; set; }
     public Expense? Expense { get; set; }
 
+    /// <summary>
+    /// Deleted payments are retained for audit and a future restore flow, but excluded from normal queries.
+    /// </summary>
+    public bool IsDeleted { get; set; }
+
+    public DateTime? DeletedAtUtc { get; set; }
+
+    /// <summary>
+    /// Set only when an active payment is hidden because its expense was deleted.
+    /// A future expense restore can use this marker without reviving independently deleted payments.
+    /// </summary>
+    public Guid? DeletedWithExpenseId { get; set; }
+
     [Required]
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }

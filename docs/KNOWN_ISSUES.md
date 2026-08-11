@@ -13,7 +13,7 @@
 | TS-007 | P0 | fixed | Money | Expense/payment validation и DB constraints запрещают неположительные суммы, self-payment и пустой expense title. Для MVP валюта фиксирована: рубли. |
 | TS-008 | P1 | fixed | Groups | Создатель группы добавляется в `UserGroups` и получает полный набор owner permissions при создании группы. |
 | TS-009 | P1 | fixed | Payments | `IsPaid` больше не хранится: оно вычисляется из платежей на чтении. Платёж и доля могут образовать переплату; она остаётся кредитом отправителя в group balance. Участника с платежами удалить из траты нельзя. |
-| TS-010 | P1 | fixed | Persistence | Payment–Expense использует явный nullable `ExpenseId` с каскадным удалением при удалении траты. Неиспользуемая shadow-связь payment→share удалена. |
+| TS-010 | P1 | fixed | Persistence | Траты и платежи удаляются soft delete: обычные запросы, balances и transfers скрывают их через EF query filters, а записи и детальный audit остаются в БД. При удалении траты активные связанные payments помечаются вместе с ней; `DeletedWithExpenseId` оставляет задел для точного восстановления. |
 | TS-011 | P1 | open | API | Контракт неоднороден: group context частично в path, частично в query; `userId` filter фактически игнорируется. Список трат намеренно включает черновики, чтобы их можно было завершить из Mini App. |
 | TS-012 | P1 | open | Backend | History не реализована; `useNpAlgorithm` не влияет на расчёт; greedy transfers не гарантируют минимальное число переводов. |
 | TS-013 | P1 | open | Bot | Бот логирует `BOT_TOKEN`, включает debug и использует long polling. Токен необходимо исключить из логов. |
@@ -36,11 +36,12 @@
 | TS-030 | P0 | fixed | API contract | `POST /api/groups` сохранял группу, но отвечал `200 OK` при OpenAPI-контракте на `201 Created`; generated frontend client ошибочно считал успешное создание неуспешным. Endpoint возвращает `CreatedAtAction`, поведение покрыто integration test. |
 | TS-031 | P1 | fixed | Invites | Добавлены group invite-ссылки с хешированием токена, сроком действия и idempotent accept; новый участник получает базовые member permissions. |
 | TS-032 | P1 | open | Telegram chat sync | Bot API не умеет перечислять всех исторических участников чата. Автосоздание группы при добавлении бота потребует ограниченного набора участников (админы/события) либо отдельного MTProto-решения. |
+| TS-033 | P1 | fixed | Backend | Устаревший `PUT .../expenses/{id}/totalAmount` больше не предполагает долю плательщика: сохраняет явные доли и переводит трату в draft при неполном распределении. |
 
 ## Открытые продуктовые решения
 
 - Одна валюта на группу или валюта на трату; для MVP рекомендуется одна валюта группы.
 - Роли: кто может менять и удалять чужие операции.
-- Hard delete либо audit trail + soft delete.
+- Денежные записи используют soft delete; отдельные admin-flows restore/permanent delete остаются будущей задачей.
 - Multiple payers, recurring expenses, receipts и comments не включать в первый MVP без отдельного решения.
 - «Закрытие» группы лучше делать как archive/settled snapshot, а не удаление истории.

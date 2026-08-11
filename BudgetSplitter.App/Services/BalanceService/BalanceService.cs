@@ -24,7 +24,7 @@ public class BalanceService : IBalanceService
             })
             .GroupBy(x => x.Creator)
             .Select(g => new { UserId = g.Key, Credit = g.Sum(x => x.CreditPart) })
-            .ToListAsync();
+            .ToDictionaryAsync(x => x.UserId, x => x.Credit);
 
         var owesByUser = await _db.ExpenseShares
             .Where(es => es.Expense.GroupId == groupId
@@ -54,7 +54,7 @@ public class BalanceService : IBalanceService
         var result = new BalanceResponseDto();
         foreach (var u in users)
         {
-            var credit = creditByCreator.FirstOrDefault(x => x.UserId == u.Id)?.Credit ?? 0m;
+            var credit = creditByCreator.GetValueOrDefault(u.Id, 0m);
             var owes = owesByUser.GetValueOrDefault(u.Id, 0m);
             var received = receivedByUser.GetValueOrDefault(u.Id, 0m);
             var sent = sentByUser.GetValueOrDefault(u.Id, 0m);

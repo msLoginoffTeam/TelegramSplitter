@@ -169,7 +169,7 @@ namespace BudgetSplitter.App.Controllers
         }
 
         /// <summary>
-        /// Adds a participant share to the expense and adjusts the payer’s share accordingly.
+        /// Adds an explicit participant share to the expense.
         /// </summary>
         /// <param name="groupId">ID of the group.</param>
         /// <param name="expenseId">ID of the expense.</param>
@@ -203,7 +203,7 @@ namespace BudgetSplitter.App.Controllers
         }
 
         /// <summary>
-        /// Removes a participant from an expense and reallocates their share to the payer.
+        /// Removes a participant share from an expense. The expense may become a draft.
         /// </summary>
         /// <param name="groupId">ID of the group.</param>
         /// <param name="expenseId">ID of the expense.</param>

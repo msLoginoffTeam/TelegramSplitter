@@ -233,4 +233,66 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
         Assert.Contains("ExpenseTitle", entry.NewValuesJson);
         Assert.Contains("Participant", entry.NewValuesJson);
     }
+
+    [Fact]
+    public async Task DeleteExpense_WritesAuditedSoftDeleteForExpenseAndLinkedPayment()
+    {
+        var seededGroup = await GroupTestData.SeedGroupAsync(Database);
+        var ownerId = seededGroup.UserIds[GroupTestTelegramIds.Owner];
+        var memberId = seededGroup.UserIds[GroupTestTelegramIds.Member];
+        var expenseId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            seededGroup.GroupId,
+            ownerId,
+            ownerId,
+            [(ownerId, 70), (memberId, 30)]);
+
+        using var createPaymentRequest = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/groups/{seededGroup.GroupId}/payments/expense")
+        {
+            Content = JsonContent.Create(new CreatePaymentForExpenseRequestDto
+            {
+                ExpenseId = expenseId,
+                FromUserId = memberId,
+                Amount = 30,
+                Description = "Payment kept in history"
+            })
+        };
+        createPaymentRequest.Headers.Add(
+            TelegramAuthDefaults.InitDataHeaderName,
+            TelegramInitDataBuilder.Create(GroupTestTelegramIds.Owner));
+        using var createPaymentResponse = await Client.SendAsync(createPaymentRequest);
+
+        Assert.Equal(HttpStatusCode.OK, createPaymentResponse.StatusCode);
+
+        using var deleteRequest = new HttpRequestMessage(
+            HttpMethod.Delete,
+            $"/api/groups/{seededGroup.GroupId}/expenses/{expenseId}");
+        deleteRequest.Headers.Add(
+            TelegramAuthDefaults.InitDataHeaderName,
+            TelegramInitDataBuilder.Create(GroupTestTelegramIds.Owner));
+        using var deleteResponse = await Client.SendAsync(deleteRequest);
+
+        Assert.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
+
+        await using var db = GroupTestData.CreateDbContext(Database);
+        var expenseEntry = await db.AuditLogEntries.SingleAsync(entry =>
+            entry.GroupId == seededGroup.GroupId &&
+            entry.SubjectType == nameof(Persistence.Expense) &&
+            entry.Operation == "Modified" &&
+            entry.NewValuesJson!.Contains("IsDeleted"));
+        var paymentEntry = await db.AuditLogEntries.SingleAsync(entry =>
+            entry.GroupId == seededGroup.GroupId &&
+            entry.SubjectType == nameof(Persistence.Payment) &&
+            entry.Operation == "Modified" &&
+            entry.NewValuesJson!.Contains("IsDeleted"));
+
+        Assert.Contains("Original title", expenseEntry.NewValuesJson);
+        Assert.Contains("TotalAmount", expenseEntry.NewValuesJson);
+        Assert.Contains("FromParticipant", paymentEntry.NewValuesJson);
+        Assert.Contains("ToParticipant", paymentEntry.NewValuesJson);
+        Assert.Contains("Amount", paymentEntry.NewValuesJson);
+        Assert.Contains("Payment kept in history", paymentEntry.NewValuesJson);
+    }
 }

@@ -15,7 +15,7 @@ namespace BudgetSplitter.App.Services.PaymentService;
         {
             var payments = await _db.Payments
                 .Where(p => p.GroupId == groupId)
-                .AsNoTracking().Include(payment => payment.Expense!).Include(payment => payment.FromUser)
+                .AsNoTracking().Include(payment => payment.FromUser)
                 .Include(payment => payment.ToUser)
                 .ToListAsync();
 
@@ -41,7 +41,7 @@ namespace BudgetSplitter.App.Services.PaymentService;
             var payments = await _db.Payments
                 .Where(p => p.GroupId == groupId &&
                             (p.FromUserId == userId || p.ToUserId == userId))
-                .AsNoTracking().Include(payment => payment.Expense).Include(payment => payment.FromUser)
+                .AsNoTracking().Include(payment => payment.FromUser)
                 .Include(payment => payment.ToUser)
                 .ToListAsync();
 
@@ -51,8 +51,10 @@ namespace BudgetSplitter.App.Services.PaymentService;
                 ExpenseId = p.ExpenseId,
                 FromUserId = p.FromUserId,
                 FromDisplayName = p.FromUser.DisplayName,
+                FromUsername = p.FromUser.Username,
                 ToUserId = p.ToUserId,
                 ToDisplayName = p.ToUser.DisplayName,
+                ToUsername = p.ToUser.Username,
                 CreatedByUserId = p.CreatedByUserId,
                 Amount = p.Amount,
                 Description = p.Description,
@@ -210,7 +212,9 @@ namespace BudgetSplitter.App.Services.PaymentService;
                     await _db.Entry(payment).ReloadAsync();
                 }
 
-                _db.Payments.Remove(payment);
+                payment.IsDeleted = true;
+                payment.DeletedAtUtc = DateTime.UtcNow;
+                payment.DeletedWithExpenseId = null;
                 await _db.SaveChangesAsync();
             });
         }
@@ -236,6 +240,7 @@ namespace BudgetSplitter.App.Services.PaymentService;
 
         private async Task LockExpenseAsync(Guid expenseId)
         {
-            await _db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Expenses\" WHERE \"Id\" = {expenseId} FOR UPDATE");
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Expenses\" WHERE \"Id\" = {expenseId} AND NOT \"IsDeleted\" FOR UPDATE");
         }
     }

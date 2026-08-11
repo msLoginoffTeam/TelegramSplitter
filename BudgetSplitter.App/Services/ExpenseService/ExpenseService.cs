@@ -22,6 +22,7 @@ public class ExpenseService : IExpenseService
             .Include(expense => expense.Shares).ThenInclude(share => share.User)
             .Include(expense => expense.Payments)
             .AsNoTracking()
+            .AsSplitQuery()
             .ToListAsync();
 
         return expenses.Select(ToResponse);
@@ -35,6 +36,7 @@ public class ExpenseService : IExpenseService
             .Include(expense => expense.Payer)
             .Include(expense => expense.Payments)
             .AsNoTracking()
+            .AsSplitQuery()
             .FirstOrDefaultAsync();
         if (expense == null) throw new NotFoundException($"Expense {expenseId} not found");
 
@@ -118,24 +120,19 @@ public class ExpenseService : IExpenseService
             await LockExpenseAsync(expenseId);
 
             var expense = await _db.Expenses
-                .Include(expense => expense.Payer).Include(expense => expense.Shares)
-                .ThenInclude(expenseShare => expenseShare.User)
+                .Include(expense => expense.Shares)
                 .FirstOrDefaultAsync(e => e.Id == expenseId);
             if (expense == null) throw new NotFoundException($"Expense {expenseId} not found");
 
-            var value = totalAmount - expense.TotalAmount;
-
-            var payer = expense.Shares.FirstOrDefault(share => share.UserId == expense.PayerId)
-                        ?? throw new BadRequestException("Payer share is missing from the expense.");
-            payer.Amount += value;
-
-            if (payer.Amount < 0)
+            var sharesTotal = expense.Shares.Sum(share => share.Amount);
+            if (sharesTotal > totalAmount)
             {
                 throw new BadRequestException(
                     $"Сумма долей превышает новую общую сумму {totalAmount}");
             }
 
             expense.TotalAmount = totalAmount;
+            expense.IsDraft = sharesTotal < totalAmount;
 
             await _db.SaveChangesAsync();
         });
@@ -240,9 +237,21 @@ public class ExpenseService : IExpenseService
         {
             await LockExpenseAsync(expenseId);
             var expense = await _db.Expenses
+                .Include(candidate => candidate.Payments)
                 .FirstOrDefaultAsync(e => e.Id == expenseId && e.GroupId == groupId);
             if (expense == null) return;
-            _db.Expenses.Remove(expense);
+
+            var deletedAtUtc = DateTime.UtcNow;
+            expense.IsDeleted = true;
+            expense.DeletedAtUtc = deletedAtUtc;
+
+            foreach (var payment in expense.Payments)
+            {
+                payment.IsDeleted = true;
+                payment.DeletedAtUtc = deletedAtUtc;
+                payment.DeletedWithExpenseId = expense.Id;
+            }
+
             await _db.SaveChangesAsync();
         });
     }
@@ -266,8 +275,10 @@ public class ExpenseService : IExpenseService
         var expense = await _db.Expenses
             .Where(candidate => candidate.Id == expenseId && candidate.GroupId == groupId)
             .Include(candidate => candidate.Shares).ThenInclude(share => share.User)
+            .Include(candidate => candidate.Payer)
             .Include(candidate => candidate.Payments)
             .AsNoTracking()
+            .AsSplitQuery()
             .SingleOrDefaultAsync();
         if (expense is null) return [];
 
@@ -283,10 +294,9 @@ public class ExpenseService : IExpenseService
         {
             await LockExpenseAsync(expenseId);
 
-            var expense = await _db.Expenses.FindAsync(expenseId)
-                          ?? throw new NotFoundException($"Expense {expenseId} not found");
-            if (expense.GroupId != groupId)
-                throw new BadRequestException("Wrong group");
+            var expense = await _db.Expenses
+                          .FirstOrDefaultAsync(candidate => candidate.Id == expenseId && candidate.GroupId == groupId)
+                          ?? throw new NotFoundException($"Expense {expenseId} not found in group {groupId}");
 
             await EnsureGroupMembersAsync(groupId, [share.UserId]);
 
@@ -522,6 +532,7 @@ public class ExpenseService : IExpenseService
 
     private async Task LockExpenseAsync(Guid expenseId)
     {
-        await _db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Expenses\" WHERE \"Id\" = {expenseId} FOR UPDATE");
+        await _db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"Expenses\" WHERE \"Id\" = {expenseId} AND NOT \"IsDeleted\" FOR UPDATE");
     }
 }

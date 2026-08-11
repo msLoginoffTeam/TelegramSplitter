@@ -297,6 +297,99 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     }
 
     [Fact]
+    public async Task DeleteExpense_SoftDeletesLinkedPaymentsAndExcludesThemFromAllCalculations()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
+        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var expenseId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            ownerId,
+            ownerId,
+            [(ownerId, 70), (memberId, 30)]);
+
+        using var createPaymentResponse = await SendAuthenticatedAsync(
+            HttpMethod.Post,
+            $"/api/groups/{data.GroupId}/payments/expense",
+            GroupTestTelegramIds.Member,
+            JsonContent.Create(new CreatePaymentForExpenseRequestDto
+            {
+                ExpenseId = expenseId,
+                FromUserId = memberId,
+                Amount = 30,
+                Description = "Returned after dinner"
+            }));
+        var payment = await createPaymentResponse.Content.ReadFromJsonAsync<PaymentResponseDto>();
+
+        Assert.Equal(HttpStatusCode.OK, createPaymentResponse.StatusCode);
+        Assert.NotNull(payment);
+
+        using var deleteResponse = await SendAuthenticatedAsync(
+            HttpMethod.Delete,
+            $"/api/groups/{data.GroupId}/expenses/{expenseId}",
+            GroupTestTelegramIds.Owner);
+
+        Assert.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
+
+        using var expensesResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/expenses",
+            GroupTestTelegramIds.Member);
+        var activeExpenses = await expensesResponse.Content.ReadFromJsonAsync<List<ExpenseResponseDto>>();
+        Assert.Equal(HttpStatusCode.OK, expensesResponse.StatusCode);
+        Assert.DoesNotContain(activeExpenses!, expense => expense.Id == expenseId);
+
+        using var paymentsResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/payments",
+            GroupTestTelegramIds.Member);
+        var activePayments = await paymentsResponse.Content.ReadFromJsonAsync<List<PaymentResponseDto>>();
+        Assert.Equal(HttpStatusCode.OK, paymentsResponse.StatusCode);
+        Assert.DoesNotContain(activePayments!, existingPayment => existingPayment.Id == payment.Id);
+        Assert.All(await GetBalancesAsync(data.GroupId), balance => Assert.Equal(0, balance.Balance));
+
+        await using var db = GroupTestData.CreateDbContext(Database);
+        var deletedExpense = await db.Expenses.IgnoreQueryFilters()
+            .SingleAsync(expense => expense.Id == expenseId);
+        var deletedPayment = await db.Payments.IgnoreQueryFilters()
+            .SingleAsync(existingPayment => existingPayment.Id == payment.Id);
+
+        Assert.True(deletedExpense.IsDeleted);
+        Assert.NotNull(deletedExpense.DeletedAtUtc);
+        Assert.True(deletedPayment.IsDeleted);
+        Assert.NotNull(deletedPayment.DeletedAtUtc);
+        Assert.Equal(expenseId, deletedPayment.DeletedWithExpenseId);
+    }
+
+    [Fact]
+    public async Task UpdateExpenseTotalAmount_AllowsPayerWithoutAnExplicitShareAndMakesExpenseDraft()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
+        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var expenseId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            ownerId,
+            ownerId,
+            [(memberId, 30)]);
+
+        using var response = await SendAuthenticatedAsync(
+            HttpMethod.Put,
+            $"/api/groups/{data.GroupId}/expenses/{expenseId}/totalAmount",
+            GroupTestTelegramIds.Owner,
+            JsonContent.Create(120m));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        await using var db = GroupTestData.CreateDbContext(Database);
+        var expense = await db.Expenses.SingleAsync(candidate => candidate.Id == expenseId);
+        Assert.Equal(120, expense.TotalAmount);
+        Assert.True(expense.IsDraft);
+    }
+
+    [Fact]
     public async Task DirectPayment_RejectsSelfTransferAndNonPositiveAmount()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);

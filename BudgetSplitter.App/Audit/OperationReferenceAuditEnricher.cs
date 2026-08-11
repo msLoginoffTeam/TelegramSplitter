@@ -43,6 +43,22 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
         if (change.Entity is Expense operationExpense)
         {
             AddContextValue(change, "ExpenseTitle", operationExpense.Title, onlyWhenMissing: true);
+
+            if (WasSoftDeleted(change))
+            {
+                AddContextValue(
+                    change,
+                    nameof(Expense.TotalAmount),
+                    operationExpense.TotalAmount,
+                    onlyWhenMissing: true);
+            }
+        }
+
+        if (change.Entity is Payment payment && WasSoftDeleted(change))
+        {
+            AddContextValue(change, nameof(Payment.Amount), payment.Amount, onlyWhenMissing: true);
+            AddContextValue(change, nameof(Payment.Description), payment.Description, onlyWhenMissing: true);
+            AddContextValue(change, nameof(Payment.Timestamp), payment.Timestamp, onlyWhenMissing: true);
         }
 
         foreach (var reference in ExtractUserReferences(change))
@@ -121,7 +137,7 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
     private static void AddContextValue(
         AuditChange change,
         string fieldName,
-        object value,
+        object? value,
         bool onlyWhenMissing = false)
     {
         if (change.OldValues.Count > 0 && (!onlyWhenMissing || !change.OldValues.ContainsKey(fieldName)))
@@ -141,6 +157,9 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
             : !string.IsNullOrWhiteSpace(user.Username)
                 ? $"@{user.Username}"
                 : user.TelegramId.ToString();
+
+    private static bool WasSoftDeleted(AuditChange change)
+        => change.NewValues.TryGetValue(nameof(Expense.IsDeleted), out var value) && value is true;
 
     private sealed record UserReference(string FieldName, Guid UserId);
 }
