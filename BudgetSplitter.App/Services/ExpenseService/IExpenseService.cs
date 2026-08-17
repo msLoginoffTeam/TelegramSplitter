@@ -9,6 +9,11 @@ public interface IExpenseService
     Task<IEnumerable<ExpenseResponseDto>>
         GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true);
 
+    Task<IEnumerable<MemberExpenseResponseDto>> GetMemberExpensesAsync(
+        Guid groupId,
+        Guid memberId,
+        MemberExpenseInvolvement involvement);
+
     // детали одной траты (со списком долей)
     Task<ExpenseResponseDto>
         GetExpenseByIdAsync(Guid groupId, Guid expenseId);

@@ -28,6 +28,45 @@ public class ExpenseService : IExpenseService
         return expenses.Select(ToResponse);
     }
 
+    public async Task<IEnumerable<MemberExpenseResponseDto>> GetMemberExpensesAsync(
+        Guid groupId,
+        Guid memberId,
+        MemberExpenseInvolvement involvement)
+    {
+        if (!Enum.IsDefined(involvement))
+        {
+            throw new BadRequestException("Unknown member expense involvement filter.");
+        }
+
+        var isGroupMember = await _db.UserGroups
+            .AnyAsync(membership => membership.GroupId == groupId && membership.UserId == memberId);
+        if (!isGroupMember)
+        {
+            throw new NotFoundException($"User {memberId} is not a member of group {groupId}");
+        }
+
+        var expenses = _db.Expenses.Where(expense => expense.GroupId == groupId);
+        expenses = involvement switch
+        {
+            MemberExpenseInvolvement.Payer => expenses.Where(expense => expense.PayerId == memberId),
+            MemberExpenseInvolvement.Participant => expenses.Where(expense =>
+                expense.Shares.Any(share => share.UserId == memberId)),
+            _ => expenses.Where(expense =>
+                expense.PayerId == memberId || expense.Shares.Any(share => share.UserId == memberId))
+        };
+
+        var result = await expenses
+            .OrderByDescending(expense => expense.CreatedAt)
+            .Include(expense => expense.Payer)
+            .Include(expense => expense.Shares.Where(share => share.UserId == memberId))
+            .Include(expense => expense.Payments.Where(payment => payment.FromUserId == memberId))
+            .AsNoTracking()
+            .AsSplitQuery()
+            .ToListAsync();
+
+        return result.Select(expense => ToMemberResponse(expense, memberId));
+    }
+
     public async Task<ExpenseResponseDto> GetExpenseByIdAsync(Guid groupId, Guid expenseId)
     {
         var expense = await _db.Expenses
@@ -527,6 +566,52 @@ public class ExpenseService : IExpenseService
                     IsManuallySettled = !isPaidByPayments && share.IsManuallySettled
                 };
             }).ToList()
+        };
+    }
+
+    private static MemberExpenseResponseDto ToMemberResponse(Expense expense, Guid memberId)
+    {
+        var share = expense.Shares.SingleOrDefault();
+        var paidAmount = share is null
+            ? (decimal?)null
+            : expense.Payments.Sum(payment => payment.Amount);
+        var isPaidByPayments = share is null
+            ? (bool?)null
+            : ExpenseShareSettlement.IsPaidByPayments(
+                memberId,
+                expense.PayerId,
+                share.Amount,
+                paidAmount!.Value);
+
+        return new MemberExpenseResponseDto
+        {
+            Id = expense.Id,
+            Title = expense.Title,
+            Description = expense.Description,
+            TotalAmount = expense.TotalAmount,
+            PayerId = expense.PayerId,
+            PayerName = expense.Payer.DisplayName,
+            PayerUsername = expense.Payer.Username,
+            CreatedAt = expense.CreatedAt,
+            IsDraft = expense.IsDraft,
+            IsPayer = expense.PayerId == memberId,
+            ShareAmount = share?.Amount,
+            PaidAmount = paidAmount,
+            OverpaymentAmount = share is null || share.UserId == expense.PayerId
+                ? null
+                : Math.Max(0m, paidAmount!.Value - share.Amount),
+            IsPaid = share is null
+                ? null
+                : ExpenseShareSettlement.IsSettled(
+                    memberId,
+                    expense.PayerId,
+                    share.Amount,
+                    paidAmount!.Value,
+                    share.IsManuallySettled),
+            IsPaidByPayments = isPaidByPayments,
+            IsManuallySettled = share is null
+                ? null
+                : !isPaidByPayments!.Value && share.IsManuallySettled
         };
     }
 

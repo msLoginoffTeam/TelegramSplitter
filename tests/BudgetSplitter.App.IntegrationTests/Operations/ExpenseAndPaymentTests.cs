@@ -7,11 +7,125 @@ using BudgetSplitter.Common.Dtos.Request;
 using BudgetSplitter.Common.Dtos.Response;
 using BudgetSplitter.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
+using Persistence;
 
 namespace BudgetSplitter.App.IntegrationTests.Operations;
 
 public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : IntegrationTestBase(database)
 {
+    [Fact]
+    public async Task GetMemberExpenses_ReturnsCompactMemberViewAndFiltersInvolvement()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
+        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var adminId = data.UserIds[GroupTestTelegramIds.Admin];
+        var participantOnlyId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            ownerId,
+            ownerId,
+            [(ownerId, 70), (memberId, 30)]);
+        var payerOnlyId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            memberId,
+            memberId,
+            [(ownerId, 100)]);
+        var bothId = await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            memberId,
+            memberId,
+            [(memberId, 40), (ownerId, 60)]);
+        await GroupTestData.SeedExpenseAsync(
+            Database,
+            data.GroupId,
+            adminId,
+            adminId,
+            [(ownerId, 100)]);
+
+        await using (var db = GroupTestData.CreateDbContext(Database))
+        {
+            var expenses = await db.Expenses.Where(expense =>
+                    expense.Id == participantOnlyId || expense.Id == payerOnlyId || expense.Id == bothId)
+                .ToListAsync();
+            expenses.Single(expense => expense.Id == participantOnlyId).Title = "Participant only";
+            expenses.Single(expense => expense.Id == payerOnlyId).Title = "Payer only";
+            expenses.Single(expense => expense.Id == bothId).Title = "Both";
+            db.Payments.Add(new Payment
+            {
+                GroupId = data.GroupId,
+                ExpenseId = participantOnlyId,
+                FromUserId = memberId,
+                ToUserId = ownerId,
+                CreatedByUserId = memberId,
+                Amount = 10
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var allResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/users/{memberId}/expenses?involvement=all",
+            GroupTestTelegramIds.Viewer);
+        var allExpenses = await allResponse.Content.ReadFromJsonAsync<List<MemberExpenseResponseDto>>();
+
+        Assert.Equal(HttpStatusCode.OK, allResponse.StatusCode);
+        Assert.NotNull(allExpenses);
+        Assert.Equal(3, allExpenses.Count);
+        var participantOnly = allExpenses.Single(expense => expense.Id == participantOnlyId);
+        Assert.False(participantOnly.IsPayer);
+        Assert.Equal(30, participantOnly.ShareAmount);
+        Assert.Equal(10, participantOnly.PaidAmount);
+        Assert.False(participantOnly.IsPaid);
+        var payerOnly = allExpenses.Single(expense => expense.Id == payerOnlyId);
+        Assert.True(payerOnly.IsPayer);
+        Assert.Null(payerOnly.ShareAmount);
+        var both = allExpenses.Single(expense => expense.Id == bothId);
+        Assert.True(both.IsPayer);
+        Assert.Equal(40, both.ShareAmount);
+
+        using var payerResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/users/{memberId}/expenses?involvement=payer",
+            GroupTestTelegramIds.Viewer);
+        var payerExpenses = await payerResponse.Content.ReadFromJsonAsync<List<MemberExpenseResponseDto>>();
+
+        Assert.Equal(HttpStatusCode.OK, payerResponse.StatusCode);
+        Assert.NotNull(payerExpenses);
+        Assert.Equal(2, payerExpenses.Count);
+        Assert.All(payerExpenses, expense => Assert.True(expense.IsPayer));
+        Assert.Contains(payerExpenses, expense => expense.Id == payerOnlyId);
+        Assert.Contains(payerExpenses, expense => expense.Id == bothId);
+
+        using var participantResponse = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/users/{memberId}/expenses?involvement=participant",
+            GroupTestTelegramIds.Viewer);
+        var participantExpenses = await participantResponse.Content.ReadFromJsonAsync<List<MemberExpenseResponseDto>>();
+
+        Assert.Equal(HttpStatusCode.OK, participantResponse.StatusCode);
+        Assert.NotNull(participantExpenses);
+        Assert.Equal(2, participantExpenses.Count);
+        Assert.All(participantExpenses, expense => Assert.NotNull(expense.ShareAmount));
+        Assert.Contains(participantExpenses, expense => expense.Id == participantOnlyId);
+        Assert.Contains(participantExpenses, expense => expense.Id == bothId);
+    }
+
+    [Fact]
+    public async Task GetMemberExpenses_RejectsUserOutsideGroup()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+
+        using var response = await SendAuthenticatedAsync(
+            HttpMethod.Get,
+            $"/api/groups/{data.GroupId}/users/{Guid.NewGuid()}/expenses",
+            GroupTestTelegramIds.Viewer);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     [Fact]
     public async Task CreateExpense_StoresExplicitFullyDistributedShares()
     {

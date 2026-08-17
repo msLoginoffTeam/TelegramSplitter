@@ -1,6 +1,8 @@
 using BudgetSplitter.App.Authorization;
+using BudgetSplitter.App.Services.ExpenseService;
 using BudgetSplitter.App.Services.GroupService;
 using BudgetSplitter.Common.Authorization;
+using BudgetSplitter.Common.Dtos;
 using BudgetSplitter.Common.Dtos.Request;
 using BudgetSplitter.Common.Dtos.Response;
 using Microsoft.AspNetCore.Authorization;
@@ -18,10 +20,15 @@ namespace BudgetSplitter.App.Controllers
     {
         private readonly IGroupService _groupService;
         private readonly ICurrentUserService _currentUser;
-        public GroupsController(IGroupService groupService, ICurrentUserService currentUser)
+        private readonly IExpenseService _expenseService;
+        public GroupsController(
+            IGroupService groupService,
+            ICurrentUserService currentUser,
+            IExpenseService expenseService)
         {
             _groupService = groupService;
             _currentUser = currentUser;
+            _expenseService = expenseService;
         }
 
         /// <summary>
@@ -59,6 +66,19 @@ namespace BudgetSplitter.App.Controllers
         {
             var group = await _groupService.GetGroupAsync(groupId);
             return Ok(group);
+        }
+
+        /// <summary>
+        /// Retrieves expenses where a selected group member paid or has a share.
+        /// </summary>
+        [HttpGet("{groupId:guid}/users/{userId:guid}/expenses")]
+        [RequireGroupPermission(GroupPermission.ViewGroup)]
+        public async Task<ActionResult<IEnumerable<MemberExpenseResponseDto>>> GetMemberExpenses(
+            Guid groupId,
+            Guid userId,
+            [FromQuery] MemberExpenseInvolvement involvement = MemberExpenseInvolvement.All)
+        {
+            return Ok(await _expenseService.GetMemberExpensesAsync(groupId, userId, involvement));
         }
 
         /// <summary>
