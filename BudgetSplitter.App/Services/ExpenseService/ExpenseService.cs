@@ -101,42 +101,45 @@ public class ExpenseService : IExpenseService
             throw new BadRequestException("Each expense participant share must be positive.");
         }
 
-        await EnsureGroupMembersAsync(groupId, shareMemberIds.Append(dto.PayerMemberId));
-
-        var sharesTotal = dto.Shares.Sum(share => share.Amount);
-        if (sharesTotal > dto.TotalAmount)
+        return await _db.ExecuteInTransactionAsync(async () =>
         {
-            throw new BadRequestException(
-                $"Сумма долей ({sharesTotal}) превышает общую сумму {dto.TotalAmount}");
-        }
+            await EnsureGroupMembersAsync(groupId, shareMemberIds.Append(dto.PayerMemberId));
 
-        var expense = new Expense
-        {
-            GroupId = groupId,
-            Title = dto.Title,
-            Description = description,
-            TotalAmount = dto.TotalAmount,
-            PayerMemberId = dto.PayerMemberId,
-            CreatedByUserId = createdByUserId,
-            CreatedAt = DateTime.UtcNow,
-            IsDraft = sharesTotal < dto.TotalAmount
-        };
-        _db.Expenses.Add(expense);
+            var sharesTotal = dto.Shares.Sum(share => share.Amount);
+            if (sharesTotal > dto.TotalAmount)
+            {
+                throw new BadRequestException(
+                    $"Сумма долей ({sharesTotal}) превышает общую сумму {dto.TotalAmount}");
+            }
 
-        foreach (var s in dto.Shares)
-        {
-            _db.ExpenseShares.Add(new ExpenseShare
+            var expense = new Expense
             {
                 GroupId = groupId,
-                ExpenseId = expense.Id,
-                MemberId = s.MemberId,
-                Amount = s.Amount
-            });
-        }
+                Title = dto.Title,
+                Description = description,
+                TotalAmount = dto.TotalAmount,
+                PayerMemberId = dto.PayerMemberId,
+                CreatedByUserId = createdByUserId,
+                CreatedAt = DateTime.UtcNow,
+                IsDraft = sharesTotal < dto.TotalAmount
+            };
+            _db.Expenses.Add(expense);
 
-        await _db.SaveChangesAsync();
+            foreach (var s in dto.Shares)
+            {
+                _db.ExpenseShares.Add(new ExpenseShare
+                {
+                    GroupId = groupId,
+                    ExpenseId = expense.Id,
+                    MemberId = s.MemberId,
+                    Amount = s.Amount
+                });
+            }
 
-        return await GetExpenseByIdAsync(groupId, expense.Id);
+            await _db.SaveChangesAsync();
+
+            return await GetExpenseByIdAsync(groupId, expense.Id);
+        });
     }
 
     public async Task UpdateExpenseAsync(Guid expenseId, string title)
@@ -487,6 +490,7 @@ public class ExpenseService : IExpenseService
 
     private async Task EnsureGroupMembersAsync(Guid groupId, IEnumerable<Guid> memberIds)
     {
+        await _db.LockMembershipSnapshotAsync(groupId);
         var requiredMemberIds = memberIds.Distinct().ToArray();
         var memberCount = await _db.GroupMembers
             .CountAsync(membership =>

@@ -5,6 +5,11 @@ namespace BudgetSplitter.App.Infrastructure.Database;
 
 public static class DbTransactionExtensions
 {
+    // Prevent a merge from retiring a member between validation and a financial insert.
+    public static Task LockMembershipSnapshotAsync(this AppDbContext db, Guid groupId) =>
+        db.Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT 1 FROM "Groups" WHERE "Id" = {groupId} FOR SHARE""");
+
     public static Task ExecuteInTransactionAsync(this AppDbContext db, Func<Task> operation)
     {
         var strategy = db.Database.CreateExecutionStrategy();

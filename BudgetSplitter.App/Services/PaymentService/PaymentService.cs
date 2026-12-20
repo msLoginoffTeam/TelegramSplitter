@@ -121,6 +121,7 @@ namespace BudgetSplitter.App.Services.PaymentService;
 
         private async Task EnsureActiveMembersAsync(Guid groupId, Guid from, Guid to)
         {
+            await _db.LockMembershipSnapshotAsync(groupId);
             if (await _db.GroupMembers.CountAsync(m => m.GroupId == groupId && m.RemovedAtUtc == null &&
                                                        (m.Id == from || m.Id == to)) != 2)
                 throw new BadRequestException("Both participants must be active group members.");
@@ -138,33 +139,36 @@ namespace BudgetSplitter.App.Services.PaymentService;
                 throw new BadRequestException("Payment sender and recipient must be different users.");
             }
 
-            await EnsureActiveMembersAsync(groupId, dto.FromMemberId, dto.ToMemberId);
-
-            var payment = new Payment
+            return await _db.ExecuteInTransactionAsync(async () =>
             {
-                GroupId = groupId,
-                ExpenseId = null,
-                FromMemberId = dto.FromMemberId,
-                ToMemberId = dto.ToMemberId,
-                CreatedByUserId = createdByUserId,
-                Amount = dto.Amount,
-                Description = description,
-                Timestamp = DateTime.UtcNow
-            };
-            _db.Payments.Add(payment);
-            await _db.SaveChangesAsync();
+                await EnsureActiveMembersAsync(groupId, dto.FromMemberId, dto.ToMemberId);
 
-            return new PaymentResponseDto
-            {
-                Id = payment.Id,
-                ExpenseId = payment.ExpenseId,
-                FromMemberId = payment.FromMemberId,
-                ToMemberId = payment.ToMemberId,
-                CreatedByUserId = payment.CreatedByUserId,
-                Amount = payment.Amount,
-                Description = payment.Description,
-                Timestamp = payment.Timestamp
-            };
+                var payment = new Payment
+                {
+                    GroupId = groupId,
+                    ExpenseId = null,
+                    FromMemberId = dto.FromMemberId,
+                    ToMemberId = dto.ToMemberId,
+                    CreatedByUserId = createdByUserId,
+                    Amount = dto.Amount,
+                    Description = description,
+                    Timestamp = DateTime.UtcNow
+                };
+                _db.Payments.Add(payment);
+                await _db.SaveChangesAsync();
+
+                return new PaymentResponseDto
+                {
+                    Id = payment.Id,
+                    ExpenseId = payment.ExpenseId,
+                    FromMemberId = payment.FromMemberId,
+                    ToMemberId = payment.ToMemberId,
+                    CreatedByUserId = payment.CreatedByUserId,
+                    Amount = payment.Amount,
+                    Description = payment.Description,
+                    Timestamp = payment.Timestamp
+                };
+            });
         }
 
          public async Task UpdatePaymentAsync(

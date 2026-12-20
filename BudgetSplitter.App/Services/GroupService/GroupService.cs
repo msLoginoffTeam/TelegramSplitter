@@ -17,7 +17,7 @@ using System.Text;
 
 namespace BudgetSplitter.App.Services.GroupService;
 
-public class GroupService : IGroupService
+public partial class GroupService : IGroupService
 {
     private readonly AppDbContext _db;
     private readonly TelegramAuthOptions _telegramOptions;
@@ -132,7 +132,7 @@ public class GroupService : IGroupService
         if (group == null)
             throw new NotFoundException($"Group {groupId} not found");
 
-        group.Title = dto.Title;
+        group.Title = dto.Title.Trim();
         await _db.SaveChangesAsync();
     }
 
@@ -144,117 +144,125 @@ public class GroupService : IGroupService
         await _db.SaveChangesAsync();
     }
 
-    public async Task AddUserAsync(Guid groupId, AddGroupUserRequestDto dto)
-    {
-        var group = await _db.Groups.FindAsync(groupId)
-                    ?? throw new NotFoundException($"Group {groupId} not found");
-
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.TelegramId == dto.TelegramId);
-        if (user == null)
+    public Task AddUserAsync(Guid groupId, AddGroupUserRequestDto dto) =>
+        _db.ExecuteInTransactionAsync(async () =>
         {
-            throw new NotFoundException($"User with telegramId {dto.TelegramId} not found");
-        }
+            await LockGroupAsync(groupId);
+            var group = await _db.Groups.FindAsync(groupId)
+                        ?? throw new NotFoundException($"Group {groupId} not found");
 
-        if (!await JoinAsync(group.Id, user))
-        {
-            throw new BadRequestException($"User with id {dto.TelegramId} already exists in group {groupId}");
-        }
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.TelegramId == dto.TelegramId);
+            if (user == null)
+            {
+                throw new NotFoundException($"User with telegramId {dto.TelegramId} not found");
+            }
 
-        await _db.SaveChangesAsync();
-    }
+            if (!await JoinAsync(group.Id, user))
+            {
+                throw new BadRequestException($"User with id {dto.TelegramId} already exists in group {groupId}");
+            }
 
-    public async Task RemoveUserAsync(Guid groupId, Guid userId)
-    {
-        var isOwner = await _db.Groups
-            .AnyAsync(group => group.Id == groupId && group.OwnerId == userId);
-        if (isOwner)
-        {
-            throw new BadRequestException("Transfer ownership before removing the group owner.");
-        }
-
-        var ug = await _db.GroupMembers.Include(m => m.Permissions)
-            .FirstOrDefaultAsync(x => x.GroupId == groupId && x.UserId == userId && x.RemovedAtUtc == null);
-        if (ug != null)
-        {
-            ug.RemovedAtUtc = DateTime.UtcNow;
-            ug.Permissions.Clear();
-            await RecordMembershipAsync(ug, added: false);
             await _db.SaveChangesAsync();
-        }
-        else
+        });
+
+    public Task RemoveUserAsync(Guid groupId, Guid userId) =>
+        _db.ExecuteInTransactionAsync(async () =>
         {
-            throw new BadRequestException($"User with id {userId} does not exist in group {groupId}");
-        }
-    }
+            await LockGroupAsync(groupId);
+            var isOwner = await _db.Groups
+                .AnyAsync(group => group.Id == groupId && group.OwnerId == userId);
+            if (isOwner)
+            {
+                throw new BadRequestException("Transfer ownership before removing the group owner.");
+            }
 
-    public async Task UpdateMemberPermissionsAsync(Guid groupId, Guid userId, UpdateGroupMemberPermissionsRequestDto dto)
-    {
-        var group = await _db.Groups.SingleOrDefaultAsync(group => group.Id == groupId)
-                    ?? throw new NotFoundException($"Group {groupId} not found");
-        if (group.OwnerId == userId)
+            var ug = await _db.GroupMembers.Include(m => m.Permissions)
+                .FirstOrDefaultAsync(x => x.GroupId == groupId && x.UserId == userId && x.RemovedAtUtc == null);
+            if (ug != null)
+            {
+                ug.RemovedAtUtc = DateTime.UtcNow;
+                ug.Permissions.Clear();
+                await RecordMembershipAsync(ug, added: false);
+                await _db.SaveChangesAsync();
+            }
+            else
+            {
+                throw new BadRequestException($"User with id {userId} does not exist in group {groupId}");
+            }
+        });
+
+    public Task UpdateMemberPermissionsAsync(Guid groupId, Guid userId, UpdateGroupMemberPermissionsRequestDto dto) =>
+        _db.ExecuteInTransactionAsync(async () =>
         {
-            throw new BadRequestException("Owner permissions can only change through ownership transfer.");
-        }
-
-        var membership = await _db.GroupMembers
-                             .Include(member => member.Permissions)
-                             .SingleOrDefaultAsync(member => member.GroupId == groupId && member.RemovedAtUtc == null && member.UserId == userId)
-                         ?? throw new NotFoundException($"User {userId} is not a member of group {groupId}");
-
-        var permissions = ResolvePermissions(dto);
-        var previousPermissions = membership.Permissions
-            .Select(permission => permission.Permission.ToString())
-            .Order()
-            .ToArray();
-        ReplacePermissions(membership, permissions);
-
-        var role = GroupRolePresets.ResolveRole(permissions, isOwner: false);
-        var auditChange = _auditChangeFactory.CreateManual(
-            tableName: "GroupMemberPermissions",
-            rowKey: new Dictionary<string, object?>
+            await LockGroupAsync(groupId);
+            var group = await _db.Groups.SingleOrDefaultAsync(group => group.Id == groupId)
+                        ?? throw new NotFoundException($"Group {groupId} not found");
+            if (group.OwnerId == userId)
             {
-                [nameof(GroupMember.GroupId)] = groupId,
-                [nameof(GroupMember.UserId)] = userId
-            },
-            state: AuditChangeState.Modified,
-            oldValues: new Dictionary<string, object?>
-            {
-                ["Permissions"] = previousPermissions
-            },
-            newValues: new Dictionary<string, object?>
-            {
-                ["MemberUserId"] = userId,
-                ["Role"] = role.ToString(),
-                ["Permissions"] = permissions.Select(permission => permission.ToString()).Order().ToArray()
-            },
-            extraValues: new Dictionary<string, object?>
-            {
-                [AuditMetadataKeys.GroupId] = groupId
-            });
-        await _auditPipeline.ProcessAsync(_db, [auditChange]);
+                throw new BadRequestException("Owner permissions can only change through ownership transfer.");
+            }
 
-        await _db.SaveChangesAsync();
-    }
+            var membership = await _db.GroupMembers
+                                 .Include(member => member.Permissions)
+                                 .SingleOrDefaultAsync(member => member.GroupId == groupId && member.RemovedAtUtc == null && member.UserId == userId)
+                             ?? throw new NotFoundException($"User {userId} is not a member of group {groupId}");
 
-    public async Task TransferOwnershipAsync(Guid groupId, Guid newOwnerUserId)
-    {
-        var group = await _db.Groups.SingleOrDefaultAsync(group => group.Id == groupId)
-                    ?? throw new NotFoundException($"Group {groupId} not found");
-        if (group.OwnerId == newOwnerUserId) return;
+            var permissions = ResolvePermissions(dto);
+            var previousPermissions = membership.Permissions
+                .Select(permission => permission.Permission.ToString())
+                .Order()
+                .ToArray();
+            ReplacePermissions(membership, permissions);
 
-        var newOwnerMembership = await _db.GroupMembers
-                                     .Include(member => member.Permissions)
-                                     .SingleOrDefaultAsync(member => member.GroupId == groupId && member.RemovedAtUtc == null && member.UserId == newOwnerUserId)
-                                 ?? throw new BadRequestException("New owner must be a group member.");
-        var previousOwnerMembership = await _db.GroupMembers
+            var role = GroupRolePresets.ResolveRole(permissions, isOwner: false);
+            var auditChange = _auditChangeFactory.CreateManual(
+                tableName: "GroupMemberPermissions",
+                rowKey: new Dictionary<string, object?>
+                {
+                    [nameof(GroupMember.GroupId)] = groupId,
+                    [nameof(GroupMember.UserId)] = userId
+                },
+                state: AuditChangeState.Modified,
+                oldValues: new Dictionary<string, object?>
+                {
+                    ["Permissions"] = previousPermissions
+                },
+                newValues: new Dictionary<string, object?>
+                {
+                    ["MemberUserId"] = userId,
+                    ["Role"] = role.ToString(),
+                    ["Permissions"] = permissions.Select(permission => permission.ToString()).Order().ToArray()
+                },
+                extraValues: new Dictionary<string, object?>
+                {
+                    [AuditMetadataKeys.GroupId] = groupId
+                });
+            await _auditPipeline.ProcessAsync(_db, [auditChange]);
+
+            await _db.SaveChangesAsync();
+        });
+
+    public Task TransferOwnershipAsync(Guid groupId, Guid newOwnerUserId) =>
+        _db.ExecuteInTransactionAsync(async () =>
+        {
+            await LockGroupAsync(groupId);
+            var group = await _db.Groups.SingleOrDefaultAsync(group => group.Id == groupId)
+                        ?? throw new NotFoundException($"Group {groupId} not found");
+            if (group.OwnerId == newOwnerUserId) return;
+
+            var newOwnerMembership = await _db.GroupMembers
                                          .Include(member => member.Permissions)
-                                         .SingleAsync(member => member.GroupId == groupId && member.RemovedAtUtc == null && member.UserId == group.OwnerId);
+                                         .SingleOrDefaultAsync(member => member.GroupId == groupId && member.RemovedAtUtc == null && member.UserId == newOwnerUserId)
+                                     ?? throw new BadRequestException("New owner must be a group member.");
+            var previousOwnerMembership = await _db.GroupMembers
+                                             .Include(member => member.Permissions)
+                                             .SingleAsync(member => member.GroupId == groupId && member.RemovedAtUtc == null && member.UserId == group.OwnerId);
 
-        ReplacePermissions(previousOwnerMembership, GroupRolePresets.GetPermissions(GroupRole.Admin));
-        ReplacePermissions(newOwnerMembership, GroupRolePresets.GetPermissions(GroupRole.Owner));
-        group.OwnerId = newOwnerUserId;
-        await _db.SaveChangesAsync();
-    }
+            ReplacePermissions(previousOwnerMembership, GroupRolePresets.GetPermissions(GroupRole.Admin));
+            ReplacePermissions(newOwnerMembership, GroupRolePresets.GetPermissions(GroupRole.Owner));
+            group.OwnerId = newOwnerUserId;
+            await _db.SaveChangesAsync();
+        });
 
     public async Task<GroupInviteResponseDto> CreateInviteAsync(Guid groupId, Guid createdByUserId)
     {
@@ -304,7 +312,7 @@ public class GroupService : IGroupService
         };
     }
 
-    public async Task<GroupOverviewResponseDto> AcceptInviteAsync(string token, User user)
+    public async Task<GroupOverviewResponseDto> AcceptInviteAsync(string token, User user, string? signedUsername)
     {
         if (string.IsNullOrWhiteSpace(token))
         {
@@ -322,14 +330,16 @@ public class GroupService : IGroupService
                 throw new BadRequestException("Invite link is invalid or expired.");
             }
 
+            await LockGroupAsync(invite.GroupId);
             await LockInviteAsync(invite.Id);
+            await _db.Entry(invite).ReloadAsync();
 
-            if (invite.RevokedAtUtc is not null || invite.ExpiresAtUtc <= DateTime.UtcNow)
+            if (_db.Entry(invite).State == EntityState.Detached || invite.RevokedAtUtc is not null || invite.ExpiresAtUtc <= DateTime.UtcNow)
             {
                 throw new BadRequestException("Invite link is invalid or expired.");
             }
 
-            if (await JoinAsync(invite.GroupId, user))
+            if (await JoinAsync(invite.GroupId, user, signedUsername))
             {
                 await _db.SaveChangesAsync();
             }
@@ -351,13 +361,31 @@ public class GroupService : IGroupService
         JoinedAtUtc = DateTime.UtcNow
     };
 
-    private async Task<bool> JoinAsync(Guid groupId, User user)
+    private async Task<bool> JoinAsync(Guid groupId, User user, string? signedUsername = null)
     {
         var member = await _db.GroupMembers.Include(m => m.Permissions)
             .Where(m => m.GroupId == groupId && m.UserId == user.Id)
             .OrderByDescending(m => m.RemovedAtUtc == null)
             .ThenByDescending(m => m.RemovedAtUtc)
             .FirstOrDefaultAsync();
+        if (member is { RemovedAtUtc: null }) return false;
+
+        // Never claim a placeholder from a cached profile or a development header.
+        string? previousLabel = null;
+        if (member is null && !string.IsNullOrWhiteSpace(signedUsername))
+        {
+            var username = signedUsername.ToLowerInvariant();
+            member = await _db.GroupMembers.SingleOrDefaultAsync(m => m.GroupId == groupId &&
+                m.UserId == null && m.RemovedAtUtc == null && m.ExpectedUsername == username);
+            if (member != null)
+            {
+                previousLabel = member.Label;
+                member.ExpectedUsername = null;
+                member.User = user;
+                member.UserId = user.Id;
+            }
+        }
+
         if (member is null)
         {
             member = NewMembership(groupId, user);
@@ -365,13 +393,15 @@ public class GroupService : IGroupService
         }
         else
         {
-            if (member.RemovedAtUtc == null) return false;
             member.RemovedAtUtc = null;
             member.JoinedAtUtc = DateTime.UtcNow;
         }
 
         ReplacePermissions(member, GroupRolePresets.GetPermissions(GroupRole.Member));
-        await RecordMembershipAsync(member, added: true);
+        if (previousLabel != null)
+            await RecordLinkAsync(groupId, previousLabel, member.Label, merged: false);
+        else
+            await RecordMembershipAsync(member, added: true);
         return true;
     }
 

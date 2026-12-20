@@ -13,10 +13,13 @@ public interface IGroupService
     Task UpdateGroupAsync(Guid groupId, UpdateGroupRequestDto dto);
     Task DeleteGroupAsync(Guid groupId);
 
+    Task CreateMemberAsync(Guid groupId, CreateGroupMemberRequestDto dto);
+    Task MergeMembersAsync(Guid groupId, Guid guestId, Guid accountMemberId);
+    Task RemoveGuestAsync(Guid groupId, Guid guestId);
     Task AddUserAsync(Guid groupId, AddGroupUserRequestDto dto);
     Task RemoveUserAsync(Guid groupId, Guid userId);
     Task UpdateMemberPermissionsAsync(Guid groupId, Guid userId, UpdateGroupMemberPermissionsRequestDto dto);
     Task TransferOwnershipAsync(Guid groupId, Guid newOwnerUserId);
     Task<GroupInviteResponseDto> CreateInviteAsync(Guid groupId, Guid createdByUserId);
-    Task<GroupOverviewResponseDto> AcceptInviteAsync(string token, User user);
+    Task<GroupOverviewResponseDto> AcceptInviteAsync(string token, User user, string? signedUsername);
 }

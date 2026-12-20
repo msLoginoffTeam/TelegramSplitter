@@ -12,13 +12,14 @@ internal static class TelegramInitDataBuilder
     public static string Create(
         long telegramUserId = 123_456_789,
         DateTimeOffset? authenticatedAt = null,
-        string? queryId = null)
+        string? queryId = null,
+        string? username = null)
     {
         var fields = new Dictionary<string, string>
         {
             ["auth_date"] = (authenticatedAt ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString(),
             ["query_id"] = queryId ?? "AAEAAAE",
-            ["user"] = JsonSerializer.Serialize(new { id = telegramUserId, first_name = "Test" })
+            ["user"] = JsonSerializer.Serialize(new { id = telegramUserId, first_name = "Test", username })
         };
 
         var dataCheckString = string.Join(

@@ -1,4 +1,5 @@
 using BudgetSplitter.App.Authorization;
+using BudgetSplitter.App.Authentication;
 using BudgetSplitter.App.Services.ExpenseService;
 using BudgetSplitter.App.Services.GroupService;
 using BudgetSplitter.Common.Authorization;
@@ -126,6 +127,30 @@ namespace BudgetSplitter.App.Controllers
         /// </summary>
         /// <param name="groupId">ID of the group.</param>
         /// <param name="dto">Details of the user to add.</param>
+        [HttpPost("{groupId:guid}/members")]
+        [RequireGroupPermission(GroupPermission.ManageMembers)]
+        public async Task<IActionResult> CreateMember(Guid groupId, [FromBody] CreateGroupMemberRequestDto dto)
+        {
+            await _groupService.CreateMemberAsync(groupId, dto);
+            return Ok();
+        }
+
+        [HttpPost("{groupId:guid}/members/{guestId:guid}/merge/{accountMemberId:guid}")]
+        [RequireGroupPermission(GroupPermission.ManageMembers)]
+        public async Task<IActionResult> MergeMembers(Guid groupId, Guid guestId, Guid accountMemberId)
+        {
+            await _groupService.MergeMembersAsync(groupId, guestId, accountMemberId);
+            return Ok();
+        }
+
+        [HttpDelete("{groupId:guid}/members/{guestId:guid}")]
+        [RequireGroupPermission(GroupPermission.ManageMembers)]
+        public async Task<IActionResult> RemoveGuest(Guid groupId, Guid guestId)
+        {
+            await _groupService.RemoveGuestAsync(groupId, guestId);
+            return Ok();
+        }
+
         [HttpPost("{groupId:guid}/users")]
         [RequireGroupPermission(GroupPermission.ManageMembers)]
         public async Task<IActionResult> AddUser(Guid groupId, [FromBody] AddGroupUserRequestDto dto)
@@ -181,7 +206,8 @@ namespace BudgetSplitter.App.Controllers
             [FromBody] AcceptGroupInviteRequestDto dto)
         {
             var user = await _currentUser.GetRequiredUserAsync();
-            return Ok(await _groupService.AcceptInviteAsync(dto.Token, user));
+            return Ok(await _groupService.AcceptInviteAsync(dto.Token, user,
+                User.FindFirst(TelegramAuthDefaults.TelegramUsernameClaimType)?.Value));
         }
     }
 }

@@ -278,6 +278,102 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
         Assert.True(permissions.SetEquals(GroupRolePresets.GetPermissions(GroupRole.Viewer)));
     }
 
+    [Fact]
+    public async Task PendingMember_RequiresValidInviteAndSignedUsername()
+    {
+        var data = await SeedGroupAsync();
+        var path = $"/api/groups/{data.GroupId}";
+        HttpContent Body() => JsonContent.Create(new { displayName = "Anna", expectedUsername = "@Anna_1" });
+        using var denied = await SendAuthenticatedAsync(HttpMethod.Post, path + "/members", TelegramIds.Viewer, Body());
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var created = await SendAuthenticatedAsync(HttpMethod.Post, path + "/members", TelegramIds.Owner, Body());
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using var duplicate = await SendAuthenticatedAsync(HttpMethod.Post, path + "/members", TelegramIds.Owner, Body());
+        Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
+        await using var db = CreateDbContext();
+        var guest = await db.GroupMembers.AsNoTracking().SingleAsync(m => m.ExpectedUsername == "anna_1");
+        Assert.Null(guest.UserId);
+        await SeedExpenseAsync(data.GroupId, guest.Id, data.UserIds[TelegramIds.Owner]);
+        const string token = "shared-invite";
+        db.GroupInvites.Add(new GroupInvite
+        {
+            GroupId = data.GroupId, CreatedByUserId = data.UserIds[TelegramIds.Owner],
+            TokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))),
+            CreatedAtUtc = DateTime.UtcNow, ExpiresAtUtc = DateTime.UtcNow.AddHours(1)
+        });
+        await db.SaveChangesAsync();
+
+        async Task<HttpStatusCode> Visit(string? invite, long id, string username)
+        {
+            using var request = invite == null ? new HttpRequestMessage(HttpMethod.Get, path) :
+                new HttpRequestMessage(HttpMethod.Post, "/api/group-invites/accept")
+                    { Content = JsonContent.Create(new { token = invite }) };
+            request.Headers.Add(TelegramAuthDefaults.InitDataHeaderName,
+                TelegramInitDataBuilder.Create(id, username: username));
+            using var response = await Client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, await Visit(null, TelegramIds.NonMember, "Anna_1"));
+        Assert.Equal(HttpStatusCode.BadRequest, await Visit("wrong", TelegramIds.NonMember, "Anna_1"));
+        Assert.Equal(HttpStatusCode.OK, await Visit(token, 55555, "other"));
+        Assert.Null((await db.GroupMembers.AsNoTracking().SingleAsync(m => m.Id == guest.Id)).UserId);
+        Assert.Equal(HttpStatusCode.OK, await Visit(token, TelegramIds.NonMember, "ANNA_1"));
+        Assert.Equal(HttpStatusCode.OK, await Visit(token, TelegramIds.NonMember, "ANNA_1"));
+        var linked = await db.GroupMembers.SingleAsync(m => m.User!.TelegramId == TelegramIds.NonMember);
+        Assert.Equal(guest.Id, linked.Id);
+        Assert.Null(linked.ExpectedUsername);
+        Assert.Equal(linked.Id, (await db.Expenses.SingleAsync()).PayerMemberId);
+        Assert.Equal(HttpStatusCode.OK, await Visit(null, TelegramIds.NonMember, "renamed"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Merge_PreservesHistoryAndRights(bool guestHistory, bool accountHistory)
+    {
+        var data = await SeedGroupAsync();
+        var path = $"/api/groups/{data.GroupId}/members";
+        using var created = await SendAuthenticatedAsync(HttpMethod.Post, path, TelegramIds.Owner,
+            JsonContent.Create(new { displayName = "Guest" }));
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        await using var db = CreateDbContext();
+        var guestId = await db.GroupMembers.Where(m => m.UserId == null).Select(m => m.Id).SingleAsync();
+        var accountId = data.MemberIds[TelegramIds.Viewer];
+        var owner = data.UserIds[TelegramIds.Owner];
+        if (guestHistory) await SeedExpenseAsync(data.GroupId, guestId, owner);
+        if (accountHistory) await SeedExpenseAsync(data.GroupId, accountId, owner);
+        var merge = $"{path}/{guestId}/merge/{accountId}";
+        using var forbidden = await SendAuthenticatedAsync(HttpMethod.Post, merge, TelegramIds.Viewer);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var response = await SendAuthenticatedAsync(HttpMethod.Post, merge, TelegramIds.Owner);
+        var conflict = guestHistory && accountHistory;
+        Assert.Equal(conflict ? HttpStatusCode.BadRequest : HttpStatusCode.OK, response.StatusCode);
+        var active = await db.GroupMembers.Include(m => m.Permissions).Where(m => m.RemovedAtUtc == null).ToListAsync();
+        Assert.Equal(conflict ? 5 : 4, active.Count);
+        var viewer = active.Single(m => m.UserId == data.UserIds[TelegramIds.Viewer]);
+        Assert.Equal(guestHistory && !conflict ? guestId : accountId, viewer.Id);
+        Assert.True(viewer.Permissions.Select(p => p.Permission).ToHashSet().SetEquals(GroupRolePresets.GetPermissions(GroupRole.Viewer)));
+        Assert.Equal(conflict ? 2 : 1, await db.Expenses.CountAsync());
+        if (!conflict) Assert.Equal(viewer.Id, (await db.Expenses.SingleAsync()).PayerMemberId);
+    }
+
+    [Fact]
+    public async Task Rename_RequiresUpdateGroupAndNonBlankTitle()
+    {
+        var data = await SeedGroupAsync();
+        var path = $"/api/groups/{data.GroupId}";
+        using var denied = await SendAuthenticatedAsync(HttpMethod.Put, path, TelegramIds.Viewer, JsonContent.Create(new { title = "New" }));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var blank = await SendAuthenticatedAsync(HttpMethod.Put, path, TelegramIds.Owner, JsonContent.Create(new { title = " " }));
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+        using var saved = await SendAuthenticatedAsync(HttpMethod.Put, path, TelegramIds.Owner, JsonContent.Create(new { title = " New " }));
+        Assert.True(saved.IsSuccessStatusCode);
+        await using var db = CreateDbContext();
+        Assert.Equal("New", (await db.Groups.SingleAsync()).Title);
+    }
+
     private Task<SeededGroup> SeedGroupAsync(long seedOffset = 0) => GroupTestData.SeedGroupAsync(Database, seedOffset);
 
     private Task<Guid> SeedExpenseAsync(Guid groupId, Guid payerId, Guid createdByUserId)
