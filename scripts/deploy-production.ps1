@@ -52,8 +52,11 @@ if ($latest -eq '20260811123208_AddSoftDeleteForOperations') {
     $id = [Guid]::NewGuid().ToString('N')
     $copy = "splitter_rehearsal_$id"
     $dump = "/tmp/$copy.dump"
-    $directory = Join-Path $env:USERPROFILE 'SplitterBackups'
-    if (!(Test-Path -LiteralPath $directory -PathType Container)) { throw 'Missing backup directory' }
+    $directory = 'C:\Users\MaximLoginov\SplitterBackups'
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    $probe = Join-Path $directory "$id.probe"
+    New-Item -ItemType File -Path $probe | Out-Null
+    Remove-Item -LiteralPath $probe
     $archive = Join-Path $directory "pre_members_$id.dump"
     $created = $false
     Invoke-CheckedDocker @compose stop api
