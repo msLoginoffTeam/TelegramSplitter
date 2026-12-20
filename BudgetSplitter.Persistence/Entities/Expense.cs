@@ -5,6 +5,8 @@ namespace Persistence;
 
 public class Expense
 {
+    public Guid? PayerMemberId { get; set; }
+
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
 

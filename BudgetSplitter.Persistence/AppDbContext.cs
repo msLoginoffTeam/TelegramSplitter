@@ -11,6 +11,8 @@ namespace Persistence
         }
 
         public DbSet<User> Users { get; set; } = null!;
+        public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+        public DbSet<MemberPermission> MemberPermissions => Set<MemberPermission>();
         public DbSet<Group> Groups { get; set; } = null!;
         public DbSet<UserGroup> UserGroups { get; set; } = null!;
         public DbSet<GroupMemberPermission> GroupMemberPermissions { get; set; } = null!;
@@ -23,6 +25,32 @@ namespace Persistence
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<GroupMember>(b =>
+            {
+                b.HasAlternateKey(m => new { m.GroupId, m.Id });
+                b.HasOne<Group>().WithMany().HasForeignKey(m => m.GroupId);
+                b.HasOne<User>().WithMany().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Restrict);
+                b.Property(m => m.DisplayName).HasMaxLength(200);
+                b.Property(m => m.ExpectedUsername).HasMaxLength(100);
+                b.HasIndex(m => new { m.GroupId, m.UserId }).IsUnique()
+                    .HasFilter(""" "RemovedAtUtc" IS NULL AND "UserId" IS NOT NULL""");
+                b.HasIndex(m => new { m.GroupId, m.ExpectedUsername }).IsUnique()
+                    .HasFilter(""" "RemovedAtUtc" IS NULL AND "ExpectedUsername" IS NOT NULL""");
+                b.ToTable(t =>
+                {
+                    t.HasCheckConstraint("CK_GroupMembers_Name",
+                        """ "UserId" IS NOT NULL OR length(btrim(coalesce("DisplayName", ''))) > 0 """);
+                    t.HasCheckConstraint("CK_GroupMembers_ExpectedUsername",
+                        """ "ExpectedUsername" IS NULL OR ("UserId" IS NULL AND "ExpectedUsername" ~ '^[a-z0-9_]+$') """);
+                });
+            });
+
+            modelBuilder.Entity<MemberPermission>(b =>
+            {
+                b.HasKey(p => new { p.MemberId, p.Permission });
+                b.HasOne<GroupMember>().WithMany().HasForeignKey(p => p.MemberId);
+            });
 
             // User
             modelBuilder.Entity<User>(b =>
@@ -106,6 +134,9 @@ namespace Persistence
             modelBuilder.Entity<Expense>(b =>
             {
                 b.HasKey(e => e.Id);
+                b.HasAlternateKey(e => new { e.GroupId, e.Id });
+                b.HasOne<GroupMember>().WithMany().HasForeignKey(e => new { e.GroupId, e.PayerMemberId })
+                    .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
                 b.Property(e => e.Description).HasMaxLength(1000);
                 b.HasQueryFilter(e => !e.IsDeleted);
                 b.HasIndex(e => e.GroupId).HasFilter("\"IsDeleted\" = false");
@@ -137,6 +168,11 @@ namespace Persistence
             modelBuilder.Entity<ExpenseShare>(b =>
             {
                 b.HasKey(es => es.Id);
+                b.HasIndex(s => new { s.ExpenseId, s.MemberId }).IsUnique();
+                b.HasOne<GroupMember>().WithMany().HasForeignKey(s => new { s.GroupId, s.MemberId })
+                    .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne<Expense>().WithMany().HasForeignKey(s => new { s.GroupId, s.ExpenseId })
+                    .HasPrincipalKey(e => new { e.GroupId, e.Id }).OnDelete(DeleteBehavior.Cascade);
                 b.HasIndex(es => new { es.ExpenseId, es.UserId }).IsUnique();
                 b.ToTable(table => table.HasCheckConstraint("CK_ExpenseShares_Amount_NonNegative", "\"Amount\" >= 0"));
 
@@ -157,6 +193,12 @@ namespace Persistence
             modelBuilder.Entity<Payment>(b =>
             {
                 b.HasKey(p => p.Id);
+                b.HasOne<GroupMember>().WithMany().HasForeignKey(p => new { p.GroupId, p.FromMemberId })
+                    .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne<GroupMember>().WithMany().HasForeignKey(p => new { p.GroupId, p.ToMemberId })
+                    .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
+                b.ToTable(t => t.HasCheckConstraint("CK_Payments_DifferentMembers",
+                    """ "FromMemberId" <> "ToMemberId" """));
                 b.Property(p => p.Description).HasMaxLength(1000);
                 b.HasQueryFilter(p => !p.IsDeleted);
                 b.HasIndex(p => p.GroupId).HasFilter("\"IsDeleted\" = false");

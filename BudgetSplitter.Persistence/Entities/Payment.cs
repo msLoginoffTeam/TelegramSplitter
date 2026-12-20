@@ -5,6 +5,9 @@ namespace Persistence;
 
 public class Payment
 {
+    public Guid? FromMemberId { get; set; }
+    public Guid? ToMemberId { get; set; }
+
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
 

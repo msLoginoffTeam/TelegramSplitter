@@ -105,6 +105,9 @@ namespace Persistence.Migrations
                     b.Property<Guid>("PayerId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PayerMemberId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -121,6 +124,8 @@ namespace Persistence.Migrations
                         .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("PayerId");
+
+                    b.HasIndex("GroupId", "PayerMemberId");
 
                     b.ToTable("Expenses", t =>
                         {
@@ -142,8 +147,14 @@ namespace Persistence.Migrations
                     b.Property<Guid>("ExpenseId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsManuallySettled")
                         .HasColumnType("boolean");
+
+                    b.Property<Guid?>("MemberId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
@@ -152,8 +163,15 @@ namespace Persistence.Migrations
 
                     b.HasIndex("UserId");
 
+                    b.HasIndex("ExpenseId", "MemberId")
+                        .IsUnique();
+
                     b.HasIndex("ExpenseId", "UserId")
                         .IsUnique();
+
+                    b.HasIndex("GroupId", "ExpenseId");
+
+                    b.HasIndex("GroupId", "MemberId");
 
                     b.ToTable("ExpenseShares", t =>
                         {
@@ -228,6 +246,55 @@ namespace Persistence.Migrations
                     b.ToTable("GroupInvites");
                 });
 
+            modelBuilder.Entity("Persistence.GroupMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ExpectedUsername")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("JoinedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RemovedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("GroupId", "ExpectedUsername")
+                        .IsUnique()
+                        .HasFilter(" \"RemovedAtUtc\" IS NULL AND \"ExpectedUsername\" IS NOT NULL");
+
+                    b.HasIndex("GroupId", "UserId")
+                        .IsUnique()
+                        .HasFilter(" \"RemovedAtUtc\" IS NULL AND \"UserId\" IS NOT NULL");
+
+                    b.ToTable("GroupMembers", t =>
+                        {
+                            t.HasCheckConstraint("CK_GroupMembers_ExpectedUsername", " \"ExpectedUsername\" IS NULL OR (\"UserId\" IS NULL AND \"ExpectedUsername\" ~ '^[a-z0-9_]+$') ");
+
+                            t.HasCheckConstraint("CK_GroupMembers_Name", " \"UserId\" IS NOT NULL OR length(btrim(coalesce(\"DisplayName\", ''))) > 0 ");
+                        });
+                });
+
             modelBuilder.Entity("Persistence.GroupMemberPermission", b =>
                 {
                     b.Property<Guid>("GroupId")
@@ -244,6 +311,19 @@ namespace Persistence.Migrations
                     b.HasIndex("UserId", "GroupId");
 
                     b.ToTable("GroupMemberPermissions");
+                });
+
+            modelBuilder.Entity("Persistence.MemberPermission", b =>
+                {
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Permission")
+                        .HasColumnType("integer");
+
+                    b.HasKey("MemberId", "Permission");
+
+                    b.ToTable("MemberPermissions");
                 });
 
             modelBuilder.Entity("Persistence.Payment", b =>
@@ -271,6 +351,9 @@ namespace Persistence.Migrations
                     b.Property<Guid?>("ExpenseId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("FromMemberId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("FromUserId")
                         .HasColumnType("uuid");
 
@@ -282,6 +365,9 @@ namespace Persistence.Migrations
 
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ToMemberId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("ToUserId")
                         .HasColumnType("uuid");
@@ -299,9 +385,15 @@ namespace Persistence.Migrations
 
                     b.HasIndex("ToUserId");
 
+                    b.HasIndex("GroupId", "FromMemberId");
+
+                    b.HasIndex("GroupId", "ToMemberId");
+
                     b.ToTable("Payments", t =>
                         {
                             t.HasCheckConstraint("CK_Payments_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_Payments_DifferentMembers", " \"FromMemberId\" <> \"ToMemberId\" ");
 
                             t.HasCheckConstraint("CK_Payments_DifferentUsers", "\"FromUserId\" <> \"ToUserId\"");
                         });
@@ -371,6 +463,12 @@ namespace Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Persistence.GroupMember", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId", "PayerMemberId")
+                        .HasPrincipalKey("GroupId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("CreatedByUser");
 
                     b.Navigation("Group");
@@ -391,6 +489,18 @@ namespace Persistence.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Persistence.Expense", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId", "ExpenseId")
+                        .HasPrincipalKey("GroupId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Persistence.GroupMember", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId", "MemberId")
+                        .HasPrincipalKey("GroupId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Expense");
 
@@ -435,6 +545,20 @@ namespace Persistence.Migrations
                     b.Navigation("Group");
                 });
 
+            modelBuilder.Entity("Persistence.GroupMember", b =>
+                {
+                    b.HasOne("Persistence.Group", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Persistence.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Persistence.GroupMemberPermission", b =>
                 {
                     b.HasOne("Persistence.UserGroup", "Membership")
@@ -444,6 +568,15 @@ namespace Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Membership");
+                });
+
+            modelBuilder.Entity("Persistence.MemberPermission", b =>
+                {
+                    b.HasOne("Persistence.GroupMember", null)
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Persistence.Payment", b =>
@@ -476,6 +609,18 @@ namespace Persistence.Migrations
                         .HasForeignKey("ToUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Persistence.GroupMember", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId", "FromMemberId")
+                        .HasPrincipalKey("GroupId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Persistence.GroupMember", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId", "ToMemberId")
+                        .HasPrincipalKey("GroupId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("CreatedByUser");
 

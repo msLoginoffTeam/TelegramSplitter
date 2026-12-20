@@ -32,7 +32,8 @@
 
 - ASP.NET Core / EF Core / PostgreSQL 16, target `net10.0`; SDK фиксирован в `global.json` (`10.0.101`), локальный `dotnet-ef` — в `.config/dotnet-tools.json`.
 - `AppDbContextDesignTimeFactory` из persistence-проекта изолирует EF tooling от запуска API и автоматического применения migration; `dotnet ef migrations add` больше не требует локальную БД.
-- На текущем этапе БД считается чистой: новые migrations не обязаны переносить или чинить исторические production-данные. Перед первым реальным production deployment это решение нужно пересмотреть.
+- База production заполнена. Перед переходом на GroupMembers обязательны проверка на восстановленной копии, свежий backup, остановка записи и сверка до возобновления работы.
+- feature/group-members (этап A/B): ExpandGroupMembers и BackfillGroupMembers добавляют параллельные связи и переносят данные, включая скрытые операции. UserGroups остаётся источником данных старого API. Не выкатывать промежуточную ветку: старые записи после переноса не синхронизируются. Обе миграции и последующее переключение сервисов должны пройти в одном окне без записи. Откат после переноса — из проверенной резервной копии.
 - Backend собирается без compiler warnings.
 - Есть 17 unit и 41 integration test. Integration suite использует xUnit, `WebApplicationFactory`, Testcontainers PostgreSQL и Respawn; CI запускает их на push/PR.
 - Go-бот собирается (`go test ./...`), но содержательных тестов нет.
