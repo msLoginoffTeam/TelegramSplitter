@@ -29,8 +29,9 @@ namespace Persistence
             modelBuilder.Entity<GroupMember>(b =>
             {
                 b.HasAlternateKey(m => new { m.GroupId, m.Id });
-                b.HasOne<Group>().WithMany().HasForeignKey(m => m.GroupId);
-                b.HasOne<User>().WithMany().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne<Group>().WithMany(g => g.Members).HasForeignKey(m => m.GroupId);
+                b.Navigation(m => m.User).AutoInclude();
+                b.HasOne(m => m.User).WithMany().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Restrict);
                 b.Property(m => m.DisplayName).HasMaxLength(200);
                 b.Property(m => m.ExpectedUsername).HasMaxLength(100);
                 b.HasIndex(m => new { m.GroupId, m.UserId }).IsUnique()
@@ -49,7 +50,7 @@ namespace Persistence
             modelBuilder.Entity<MemberPermission>(b =>
             {
                 b.HasKey(p => new { p.MemberId, p.Permission });
-                b.HasOne<GroupMember>().WithMany().HasForeignKey(p => p.MemberId);
+                b.HasOne<GroupMember>().WithMany(m => m.Permissions).HasForeignKey(p => p.MemberId);
             });
 
             // User
@@ -135,7 +136,7 @@ namespace Persistence
             {
                 b.HasKey(e => e.Id);
                 b.HasAlternateKey(e => new { e.GroupId, e.Id });
-                b.HasOne<GroupMember>().WithMany().HasForeignKey(e => new { e.GroupId, e.PayerMemberId })
+                b.HasOne(e => e.PayerMember).WithMany().HasForeignKey(e => new { e.GroupId, e.PayerMemberId })
                     .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
                 b.Property(e => e.Description).HasMaxLength(1000);
                 b.HasQueryFilter(e => !e.IsDeleted);
@@ -169,7 +170,7 @@ namespace Persistence
             {
                 b.HasKey(es => es.Id);
                 b.HasIndex(s => new { s.ExpenseId, s.MemberId }).IsUnique();
-                b.HasOne<GroupMember>().WithMany().HasForeignKey(s => new { s.GroupId, s.MemberId })
+                b.HasOne(s => s.Member).WithMany().HasForeignKey(s => new { s.GroupId, s.MemberId })
                     .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
                 b.HasOne<Expense>().WithMany().HasForeignKey(s => new { s.GroupId, s.ExpenseId })
                     .HasPrincipalKey(e => new { e.GroupId, e.Id }).OnDelete(DeleteBehavior.Cascade);
@@ -193,9 +194,9 @@ namespace Persistence
             modelBuilder.Entity<Payment>(b =>
             {
                 b.HasKey(p => p.Id);
-                b.HasOne<GroupMember>().WithMany().HasForeignKey(p => new { p.GroupId, p.FromMemberId })
+                b.HasOne(p => p.FromMember).WithMany().HasForeignKey(p => new { p.GroupId, p.FromMemberId })
                     .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
-                b.HasOne<GroupMember>().WithMany().HasForeignKey(p => new { p.GroupId, p.ToMemberId })
+                b.HasOne(p => p.ToMember).WithMany().HasForeignKey(p => new { p.GroupId, p.ToMemberId })
                     .HasPrincipalKey(m => new { m.GroupId, m.Id }).OnDelete(DeleteBehavior.Restrict);
                 b.ToTable(t => t.HasCheckConstraint("CK_Payments_DifferentMembers",
                     """ "FromMemberId" <> "ToMemberId" """));

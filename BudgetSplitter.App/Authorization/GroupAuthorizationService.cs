@@ -19,7 +19,8 @@ public sealed class GroupAuthorizationService(AppDbContext db, ICurrentUserServi
     public async Task EnsureOwnerAsync(Guid groupId, CancellationToken cancellationToken = default)
     {
         var user = await currentUser.GetRequiredUserAsync(cancellationToken);
-        var isOwner = await db.Groups.AnyAsync(group => group.Id == groupId && group.OwnerId == user.Id, cancellationToken);
+        var isOwner = await db.Groups.AnyAsync(group => group.Id == groupId && group.OwnerId == user.Id &&
+            group.Members.Any(m => m.UserId == user.Id && m.RemovedAtUtc == null), cancellationToken);
         if (!isOwner) throw new ForbiddenException("Only the group owner can perform this action.");
     }
 
@@ -63,12 +64,12 @@ public sealed class GroupAuthorizationService(AppDbContext db, ICurrentUserServi
             cancellationToken);
     }
 
-    public async Task<UserGroup> GetMembershipAsync(Guid groupId, CancellationToken cancellationToken = default)
+    public async Task<GroupMember> GetMembershipAsync(Guid groupId, CancellationToken cancellationToken = default)
     {
         var user = await currentUser.GetRequiredUserAsync(cancellationToken);
-        return await db.UserGroups
+        return await db.GroupMembers
                    .Include(membership => membership.Permissions)
-                   .SingleOrDefaultAsync(membership => membership.GroupId == groupId && membership.UserId == user.Id, cancellationToken)
+                   .SingleOrDefaultAsync(membership => membership.GroupId == groupId && membership.UserId == user.Id && membership.RemovedAtUtc == null, cancellationToken)
                ?? throw new ForbiddenException("You are not a member of this group.");
     }
 

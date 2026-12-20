@@ -38,12 +38,12 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
     public async Task CreateExpense_ViewerIsForbidden()
     {
         var data = await SeedGroupAsync();
-        var ownerId = data.UserIds[TelegramIds.Owner];
+        var ownerId = data.MemberIds[TelegramIds.Owner];
         var requestDto = new CreateExpenseRequestDto
         {
             Title = "Dinner",
             TotalAmount = 100,
-            PayerId = ownerId
+            PayerMemberId = ownerId
         };
 
         using var response = await SendAuthenticatedAsync(
@@ -59,8 +59,8 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
     public async Task UpdateExpense_MemberCanUpdateOwnButNotAnotherUsersExpense()
     {
         var data = await SeedGroupAsync();
-        var ownExpenseId = await SeedExpenseAsync(data.GroupId, data.UserIds[TelegramIds.Owner], data.UserIds[TelegramIds.Member]);
-        var anotherExpenseId = await SeedExpenseAsync(data.GroupId, data.UserIds[TelegramIds.Owner], data.UserIds[TelegramIds.Owner]);
+        var ownExpenseId = await SeedExpenseAsync(data.GroupId, data.MemberIds[TelegramIds.Owner], data.UserIds[TelegramIds.Member]);
+        var anotherExpenseId = await SeedExpenseAsync(data.GroupId, data.MemberIds[TelegramIds.Owner], data.UserIds[TelegramIds.Owner]);
 
         using var ownResponse = await SendAuthenticatedAsync(
             HttpMethod.Put,
@@ -83,7 +83,7 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
     public async Task UpdateExpense_AdminCanUpdateAnotherUsersExpense()
     {
         var data = await SeedGroupAsync();
-        var expenseId = await SeedExpenseAsync(data.GroupId, data.UserIds[TelegramIds.Owner], data.UserIds[TelegramIds.Owner]);
+        var expenseId = await SeedExpenseAsync(data.GroupId, data.MemberIds[TelegramIds.Owner], data.UserIds[TelegramIds.Owner]);
 
         using var response = await SendAuthenticatedAsync(
             HttpMethod.Put,
@@ -103,7 +103,7 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
         var secondGroup = await SeedGroupAsync(seedOffset: 100);
         var foreignExpenseId = await SeedExpenseAsync(
             secondGroup.GroupId,
-            secondGroup.UserIds[TelegramIds.Owner + 100],
+            secondGroup.MemberIds[TelegramIds.Owner + 100],
             secondGroup.UserIds[TelegramIds.Owner + 100]);
 
         using var response = await SendAuthenticatedAsync(
@@ -142,12 +142,12 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         await using var db = CreateDbContext();
         var group = await db.Groups.SingleAsync(group => group.Id == data.GroupId);
-        var previousOwnerPermissions = await db.GroupMemberPermissions
-            .Where(permission => permission.GroupId == data.GroupId && permission.UserId == data.UserIds[TelegramIds.Owner])
+        var previousOwnerPermissions = await db.MemberPermissions
+            .Where(permission => permission.MemberId == data.MemberIds[TelegramIds.Owner])
             .Select(permission => permission.Permission)
             .ToHashSetAsync();
-        var newOwnerPermissions = await db.GroupMemberPermissions
-            .Where(permission => permission.GroupId == data.GroupId && permission.UserId == newOwnerId)
+        var newOwnerPermissions = await db.MemberPermissions
+            .Where(permission => permission.MemberId == data.MemberIds[TelegramIds.Admin])
             .Select(permission => permission.Permission)
             .ToHashSetAsync();
 
@@ -182,10 +182,10 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await using var db = CreateDbContext();
-        Assert.False(await db.UserGroups.AnyAsync(member =>
+        Assert.False(await db.GroupMembers.AnyAsync(member => member.RemovedAtUtc == null &&
             member.GroupId == data.GroupId && member.UserId == memberId));
-        Assert.Empty(await db.GroupMemberPermissions
-            .Where(permission => permission.GroupId == data.GroupId && permission.UserId == memberId)
+        Assert.Empty(await db.MemberPermissions
+            .Where(permission => permission.MemberId == data.MemberIds[TelegramIds.Member])
             .ToListAsync());
     }
 
@@ -225,10 +225,10 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
 
         Assert.Equal(HttpStatusCode.OK, acceptResponse.StatusCode);
         await using var verificationDb = CreateDbContext();
-        Assert.True(await verificationDb.UserGroups.AnyAsync(member =>
+        Assert.True(await verificationDb.GroupMembers.AnyAsync(member => member.RemovedAtUtc == null &&
             member.GroupId == data.GroupId && member.UserId == memberId));
-        var permissions = await verificationDb.GroupMemberPermissions
-            .Where(permission => permission.GroupId == data.GroupId && permission.UserId == memberId)
+        var permissions = await verificationDb.MemberPermissions
+            .Where(permission => permission.MemberId == data.MemberIds[TelegramIds.Member])
             .Select(permission => permission.Permission)
             .ToHashSetAsync();
         Assert.True(permissions.SetEquals(GroupRolePresets.GetPermissions(GroupRole.Member)));
@@ -271,8 +271,8 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         await using var db = CreateDbContext();
-        var permissions = await db.GroupMemberPermissions
-            .Where(permission => permission.GroupId == data.GroupId && permission.UserId == memberId)
+        var permissions = await db.MemberPermissions
+            .Where(permission => permission.MemberId == data.MemberIds[TelegramIds.Member])
             .Select(permission => permission.Permission)
             .ToHashSetAsync();
         Assert.True(permissions.SetEquals(GroupRolePresets.GetPermissions(GroupRole.Viewer)));

@@ -14,12 +14,13 @@ public class ExpenseService : IExpenseService
     private readonly AppDbContext _db;
     public ExpenseService(AppDbContext db) => _db = db;
 
-    public async Task<IEnumerable<ExpenseResponseDto>> GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true)
+    public async Task<IEnumerable<ExpenseResponseDto>> GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true, Guid? payerMemberId = null)
     {
         var expenses = await _db.Expenses
-            .Where(e => e.GroupId == groupId && (includeDrafts || !e.IsDraft))
-            .Include(expense => expense.Payer)
-            .Include(expense => expense.Shares).ThenInclude(share => share.User)
+            .Where(e => e.GroupId == groupId && (includeDrafts || !e.IsDraft) &&
+                        (payerMemberId == null || e.PayerMemberId == payerMemberId))
+            .Include(expense => expense.PayerMember)
+            .Include(expense => expense.Shares).ThenInclude(share => share.Member)
             .Include(expense => expense.Payments)
             .AsNoTracking()
             .AsSplitQuery()
@@ -38,8 +39,8 @@ public class ExpenseService : IExpenseService
             throw new BadRequestException("Unknown member expense involvement filter.");
         }
 
-        var isGroupMember = await _db.UserGroups
-            .AnyAsync(membership => membership.GroupId == groupId && membership.UserId == memberId);
+        var isGroupMember = await _db.GroupMembers
+            .AnyAsync(membership => membership.RemovedAtUtc == null && membership.GroupId == groupId && membership.Id == memberId);
         if (!isGroupMember)
         {
             throw new NotFoundException($"User {memberId} is not a member of group {groupId}");
@@ -48,18 +49,18 @@ public class ExpenseService : IExpenseService
         var expenses = _db.Expenses.Where(expense => expense.GroupId == groupId);
         expenses = involvement switch
         {
-            MemberExpenseInvolvement.Payer => expenses.Where(expense => expense.PayerId == memberId),
+            MemberExpenseInvolvement.Payer => expenses.Where(expense => expense.PayerMemberId == memberId),
             MemberExpenseInvolvement.Participant => expenses.Where(expense =>
-                expense.Shares.Any(share => share.UserId == memberId)),
+                expense.Shares.Any(share => share.MemberId == memberId)),
             _ => expenses.Where(expense =>
-                expense.PayerId == memberId || expense.Shares.Any(share => share.UserId == memberId))
+                expense.PayerMemberId == memberId || expense.Shares.Any(share => share.MemberId == memberId))
         };
 
         var result = await expenses
             .OrderByDescending(expense => expense.CreatedAt)
-            .Include(expense => expense.Payer)
-            .Include(expense => expense.Shares.Where(share => share.UserId == memberId))
-            .Include(expense => expense.Payments.Where(payment => payment.FromUserId == memberId))
+            .Include(expense => expense.PayerMember)
+            .Include(expense => expense.Shares.Where(share => share.MemberId == memberId))
+            .Include(expense => expense.Payments.Where(payment => payment.FromMemberId == memberId))
             .AsNoTracking()
             .AsSplitQuery()
             .ToListAsync();
@@ -71,8 +72,8 @@ public class ExpenseService : IExpenseService
     {
         var expense = await _db.Expenses
             .Where(x => x.GroupId == groupId && x.Id == expenseId)
-            .Include(x => x.Shares).ThenInclude(expenseShare => expenseShare.User)
-            .Include(expense => expense.Payer)
+            .Include(x => x.Shares).ThenInclude(expenseShare => expenseShare.Member)
+            .Include(expense => expense.PayerMember)
             .Include(expense => expense.Payments)
             .AsNoTracking()
             .AsSplitQuery()
@@ -89,8 +90,8 @@ public class ExpenseService : IExpenseService
         EnsurePositiveAmount(dto.TotalAmount, "Total amount");
         var description = NormalizeDescription(dto.Description);
 
-        var shareUserIds = dto.Shares.Select(share => share.UserId).ToArray();
-        if (shareUserIds.Distinct().Count() != shareUserIds.Length)
+        var shareMemberIds = dto.Shares.Select(share => share.MemberId).ToArray();
+        if (shareMemberIds.Distinct().Count() != shareMemberIds.Length)
         {
             throw new BadRequestException("An expense can contain only one share per participant.");
         }
@@ -100,7 +101,7 @@ public class ExpenseService : IExpenseService
             throw new BadRequestException("Each expense participant share must be positive.");
         }
 
-        await EnsureGroupMembersAsync(groupId, shareUserIds.Append(dto.PayerId));
+        await EnsureGroupMembersAsync(groupId, shareMemberIds.Append(dto.PayerMemberId));
 
         var sharesTotal = dto.Shares.Sum(share => share.Amount);
         if (sharesTotal > dto.TotalAmount)
@@ -115,7 +116,7 @@ public class ExpenseService : IExpenseService
             Title = dto.Title,
             Description = description,
             TotalAmount = dto.TotalAmount,
-            PayerId = dto.PayerId,
+            PayerMemberId = dto.PayerMemberId,
             CreatedByUserId = createdByUserId,
             CreatedAt = DateTime.UtcNow,
             IsDraft = sharesTotal < dto.TotalAmount
@@ -126,8 +127,9 @@ public class ExpenseService : IExpenseService
         {
             _db.ExpenseShares.Add(new ExpenseShare
             {
+                GroupId = groupId,
                 ExpenseId = expense.Id,
-                UserId = s.UserId,
+                MemberId = s.MemberId,
                 Amount = s.Amount
             });
         }
@@ -186,8 +188,8 @@ public class ExpenseService : IExpenseService
         EnsurePositiveAmount(dto.TotalAmount, "Total amount");
         var description = NormalizeDescription(dto.Description);
 
-        var shareUserIds = dto.Shares.Select(share => share.UserId).ToArray();
-        if (shareUserIds.Distinct().Count() != shareUserIds.Length)
+        var shareMemberIds = dto.Shares.Select(share => share.MemberId).ToArray();
+        if (shareMemberIds.Distinct().Count() != shareMemberIds.Length)
         {
             throw new BadRequestException("An expense can contain only one share per participant.");
         }
@@ -217,17 +219,17 @@ public class ExpenseService : IExpenseService
                 throw new NotFoundException($"Expense {expenseId} not found in group {groupId}");
             }
 
-            await EnsureGroupMembersAsync(groupId, shareUserIds.Append(dto.PayerId));
+            await EnsureGroupMembersAsync(groupId, shareMemberIds.Append(dto.PayerMemberId));
 
-            if (expense.Payments.Count > 0 && expense.PayerId != dto.PayerId)
+            if (expense.Payments.Count > 0 && expense.PayerMemberId != dto.PayerMemberId)
             {
                 throw new BadRequestException("Payer cannot be changed after payments have been recorded for an expense.");
             }
 
-            var sharesByUserId = dto.Shares.ToDictionary(share => share.UserId, share => share.Amount);
-            foreach (var paymentsBySender in expense.Payments.GroupBy(payment => payment.FromUserId))
+            var sharesByMemberId = dto.Shares.ToDictionary(share => share.MemberId, share => share.Amount);
+            foreach (var paymentsBySender in expense.Payments.GroupBy(payment => payment.FromMemberId))
             {
-                if (!sharesByUserId.ContainsKey(paymentsBySender.Key))
+                if (!sharesByMemberId.ContainsKey(paymentsBySender.Key))
                 {
                     throw new BadRequestException(
                         "Expense participant with recorded payments cannot be removed.");
@@ -237,20 +239,20 @@ public class ExpenseService : IExpenseService
             expense.Title = dto.Title;
             expense.Description = description;
             expense.TotalAmount = dto.TotalAmount;
-            expense.PayerId = dto.PayerId;
+            expense.PayerMemberId = dto.PayerMemberId;
             expense.IsDraft = sharesTotal < dto.TotalAmount;
 
-            var targetAmountsByUserId = dto.Shares.ToDictionary(share => share.UserId, share => share.Amount);
-            var existingSharesByUserId = expense.Shares.ToDictionary(share => share.UserId);
+            var targetAmountsByMemberId = dto.Shares.ToDictionary(share => share.MemberId, share => share.Amount);
+            var existingSharesByMemberId = expense.Shares.ToDictionary(share => share.MemberId);
 
-            foreach (var existingShare in expense.Shares.Where(share => !targetAmountsByUserId.ContainsKey(share.UserId)))
+            foreach (var existingShare in expense.Shares.Where(share => !targetAmountsByMemberId.ContainsKey(share.MemberId)))
             {
                 _db.ExpenseShares.Remove(existingShare);
             }
 
-            foreach (var (userId, amount) in targetAmountsByUserId)
+            foreach (var (memberId, amount) in targetAmountsByMemberId)
             {
-                if (existingSharesByUserId.TryGetValue(userId, out var existingShare))
+                if (existingSharesByMemberId.TryGetValue(memberId, out var existingShare))
                 {
                     existingShare.Amount = amount;
                     continue;
@@ -258,8 +260,9 @@ public class ExpenseService : IExpenseService
 
                 _db.ExpenseShares.Add(new ExpenseShare
                 {
+                    GroupId = groupId,
                     ExpenseId = expense.Id,
-                    UserId = userId,
+                    MemberId = memberId,
                     Amount = amount
                 });
             }
@@ -313,8 +316,8 @@ public class ExpenseService : IExpenseService
     {
         var expense = await _db.Expenses
             .Where(candidate => candidate.Id == expenseId && candidate.GroupId == groupId)
-            .Include(candidate => candidate.Shares).ThenInclude(share => share.User)
-            .Include(candidate => candidate.Payer)
+            .Include(candidate => candidate.Shares).ThenInclude(share => share.Member)
+            .Include(candidate => candidate.PayerMember)
             .Include(candidate => candidate.Payments)
             .AsNoTracking()
             .AsSplitQuery()
@@ -337,12 +340,12 @@ public class ExpenseService : IExpenseService
                           .FirstOrDefaultAsync(candidate => candidate.Id == expenseId && candidate.GroupId == groupId)
                           ?? throw new NotFoundException($"Expense {expenseId} not found in group {groupId}");
 
-            await EnsureGroupMembersAsync(groupId, [share.UserId]);
+            await EnsureGroupMembersAsync(groupId, [share.MemberId]);
 
             var exists = await _db.ExpenseShares
-                .AnyAsync(s => s.ExpenseId == expenseId && s.UserId == share.UserId);
+                .AnyAsync(s => s.ExpenseId == expenseId && s.MemberId == share.MemberId);
             if (exists)
-                throw new BadRequestException($"User {share.UserId} is already a participant of expense {expenseId}");
+                throw new BadRequestException($"User {share.MemberId} is already a participant of expense {expenseId}");
 
             var sumExisting = await _db.ExpenseShares
                 .Where(s => s.ExpenseId == expenseId)
@@ -355,8 +358,9 @@ public class ExpenseService : IExpenseService
 
             _db.ExpenseShares.Add(new ExpenseShare
             {
+                GroupId = groupId,
                 ExpenseId = expenseId,
-                UserId = share.UserId,
+                MemberId = share.MemberId,
                 Amount = share.Amount
             });
 
@@ -377,15 +381,15 @@ public class ExpenseService : IExpenseService
 
             var share = await _db.ExpenseShares
                             .Include(x => x.Expense)
-                            .FirstOrDefaultAsync(x => x.ExpenseId == expenseId && x.UserId == shareDto.UserId)
-                        ?? throw new NotFoundException($"Share for user {shareDto.UserId} not found");
+                            .FirstOrDefaultAsync(x => x.ExpenseId == expenseId && x.MemberId == shareDto.MemberId)
+                        ?? throw new NotFoundException($"Share for user {shareDto.MemberId} not found");
 
             if (share.Expense.GroupId != groupId)
                 throw new BadRequestException("Wrong group");
 
             var expense = share.Expense;
             var sumOthers = await _db.ExpenseShares
-                .Where(x => x.ExpenseId == expenseId && x.UserId != share.UserId)
+                .Where(x => x.ExpenseId == expenseId && x.MemberId != share.MemberId)
                 .SumAsync(x => x.Amount);
 
             var sharesTotal = sumOthers + shareDto.Amount;
@@ -400,14 +404,14 @@ public class ExpenseService : IExpenseService
         });
     }
 
-    public async Task RemoveExpenseParticipantAsync(Guid groupId, Guid expenseId, Guid userId)
+    public async Task RemoveExpenseParticipantAsync(Guid groupId, Guid expenseId, Guid memberId)
     {
         await _db.ExecuteInTransactionAsync(async () =>
         {
             await LockExpenseAsync(expenseId);
             var share = await _db.ExpenseShares
                 .Include(x => x.Expense)
-                .FirstOrDefaultAsync(x => x.ExpenseId == expenseId && x.UserId == userId);
+                .FirstOrDefaultAsync(x => x.ExpenseId == expenseId && x.MemberId == memberId);
 
             if (share == null)
                 return;
@@ -418,7 +422,7 @@ public class ExpenseService : IExpenseService
             }
 
             var paidAmount = await _db.Payments
-                .Where(payment => payment.ExpenseId == expenseId && payment.FromUserId == userId)
+                .Where(payment => payment.ExpenseId == expenseId && payment.FromMemberId == memberId)
                 .SumAsync(payment => payment.Amount);
             if (paidAmount > 0)
             {
@@ -441,7 +445,7 @@ public class ExpenseService : IExpenseService
     public async Task<ExpenseResponseDto> UpdateExpenseShareSettlementAsync(
         Guid groupId,
         Guid expenseId,
-        Guid userId,
+        Guid memberId,
         UpdateExpenseShareSettlementRequestDto dto)
     {
         await _db.ExecuteInTransactionAsync(async () =>
@@ -451,8 +455,8 @@ public class ExpenseService : IExpenseService
             var share = await _db.ExpenseShares
                 .Include(candidate => candidate.Expense)
                 .FirstOrDefaultAsync(candidate =>
-                    candidate.ExpenseId == expenseId && candidate.UserId == userId)
-                ?? throw new NotFoundException($"Share for user {userId} not found");
+                    candidate.ExpenseId == expenseId && candidate.MemberId == memberId)
+                ?? throw new NotFoundException($"Share for user {memberId} not found");
 
             if (share.Expense.GroupId != groupId)
             {
@@ -460,11 +464,11 @@ public class ExpenseService : IExpenseService
             }
 
             var paidAmount = await _db.Payments
-                .Where(payment => payment.ExpenseId == expenseId && payment.FromUserId == userId)
+                .Where(payment => payment.ExpenseId == expenseId && payment.FromMemberId == memberId)
                 .SumAsync(payment => payment.Amount);
             var isPaidByPayments = ExpenseShareSettlement.IsPaidByPayments(
-                share.UserId,
-                share.Expense.PayerId,
+                share.MemberId,
+                share.Expense.PayerMemberId,
                 share.Amount,
                 paidAmount);
 
@@ -481,14 +485,14 @@ public class ExpenseService : IExpenseService
         return await GetExpenseByIdAsync(groupId, expenseId);
     }
 
-    private async Task EnsureGroupMembersAsync(Guid groupId, IEnumerable<Guid> userIds)
+    private async Task EnsureGroupMembersAsync(Guid groupId, IEnumerable<Guid> memberIds)
     {
-        var requiredUserIds = userIds.Distinct().ToArray();
-        var memberCount = await _db.UserGroups
+        var requiredMemberIds = memberIds.Distinct().ToArray();
+        var memberCount = await _db.GroupMembers
             .CountAsync(membership =>
-                membership.GroupId == groupId && requiredUserIds.AsEnumerable().Contains(membership.UserId));
+                membership.RemovedAtUtc == null && membership.GroupId == groupId && requiredMemberIds.AsEnumerable().Contains(membership.Id));
 
-        if (memberCount != requiredUserIds.Length)
+        if (memberCount != requiredMemberIds.Length)
         {
             throw new BadRequestException("Payer and expense participants must be members of the group.");
         }
@@ -529,36 +533,36 @@ public class ExpenseService : IExpenseService
             Title = expense.Title,
             Description = expense.Description,
             TotalAmount = expense.TotalAmount,
-            PayerId = expense.PayerId,
-            PayerName = expense.Payer.DisplayName,
-            PayerUsername = expense.Payer.Username,
+            PayerMemberId = expense.PayerMemberId,
+            PayerName = expense.PayerMember.Name,
+            PayerUsername = expense.PayerMember.Username,
             CreatedByUserId = expense.CreatedByUserId,
             CreatedAt = expense.CreatedAt,
             IsDraft = expense.IsDraft,
             Shares = expense.Shares.Select(share =>
             {
                 var paidAmount = expense.Payments
-                    .Where(payment => payment.FromUserId == share.UserId)
+                    .Where(payment => payment.FromMemberId == share.MemberId)
                     .Sum(payment => payment.Amount);
                 var isPaidByPayments = ExpenseShareSettlement.IsPaidByPayments(
-                    share.UserId,
-                    expense.PayerId,
+                    share.MemberId,
+                    expense.PayerMemberId,
                     share.Amount,
                     paidAmount);
 
                 return new ExpenseShareResponseDto
                 {
-                    UserId = share.UserId,
-                    DisplayName = share.User.DisplayName,
-                    Username = share.User.Username,
+                    MemberId = share.MemberId,
+                    DisplayName = share.Member.Name,
+                    Username = share.Member.Username,
                     Amount = share.Amount,
                     PaidAmount = paidAmount,
-                    OverpaymentAmount = share.UserId == expense.PayerId
+                    OverpaymentAmount = share.MemberId == expense.PayerMemberId
                         ? 0m
                         : Math.Max(0m, paidAmount - share.Amount),
                     IsPaid = ExpenseShareSettlement.IsSettled(
-                        share.UserId,
-                        expense.PayerId,
+                        share.MemberId,
+                        expense.PayerMemberId,
                         share.Amount,
                         paidAmount,
                         share.IsManuallySettled),
@@ -579,7 +583,7 @@ public class ExpenseService : IExpenseService
             ? (bool?)null
             : ExpenseShareSettlement.IsPaidByPayments(
                 memberId,
-                expense.PayerId,
+                expense.PayerMemberId,
                 share.Amount,
                 paidAmount!.Value);
 
@@ -589,22 +593,22 @@ public class ExpenseService : IExpenseService
             Title = expense.Title,
             Description = expense.Description,
             TotalAmount = expense.TotalAmount,
-            PayerId = expense.PayerId,
-            PayerName = expense.Payer.DisplayName,
-            PayerUsername = expense.Payer.Username,
+            PayerMemberId = expense.PayerMemberId,
+            PayerName = expense.PayerMember.Name,
+            PayerUsername = expense.PayerMember.Username,
             CreatedAt = expense.CreatedAt,
             IsDraft = expense.IsDraft,
-            IsPayer = expense.PayerId == memberId,
+            IsPayer = expense.PayerMemberId == memberId,
             ShareAmount = share?.Amount,
             PaidAmount = paidAmount,
-            OverpaymentAmount = share is null || share.UserId == expense.PayerId
+            OverpaymentAmount = share is null || share.MemberId == expense.PayerMemberId
                 ? null
                 : Math.Max(0m, paidAmount!.Value - share.Amount),
             IsPaid = share is null
                 ? null
                 : ExpenseShareSettlement.IsSettled(
                     memberId,
-                    expense.PayerId,
+                    expense.PayerMemberId,
                     share.Amount,
                     paidAmount!.Value,
                     share.IsManuallySettled),

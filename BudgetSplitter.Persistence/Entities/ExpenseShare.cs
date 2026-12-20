@@ -5,8 +5,9 @@ namespace Persistence;
 
 public class ExpenseShare
 {
-    public Guid? MemberId { get; set; }
-    public Guid? GroupId { get; set; }
+    public Guid MemberId { get; set; }
+    public GroupMember Member { get; set; } = null!;
+    public Guid GroupId { get; set; }
 
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -15,9 +16,8 @@ public class ExpenseShare
     public Guid ExpenseId { get; set; }
     public Expense Expense { get; set; } = null!;
 
-    [Required]
-    public Guid UserId { get; set; }
-    public User User { get; set; } = null!;
+    public Guid? UserId { get; set; }
+    public User? User { get; set; }
 
     [Column(TypeName = "decimal(18,2)")]
     public decimal Amount { get; set; }

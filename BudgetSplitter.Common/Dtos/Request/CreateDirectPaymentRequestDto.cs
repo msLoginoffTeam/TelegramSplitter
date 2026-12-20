@@ -5,8 +5,8 @@ namespace BudgetSplitter.Common.Dtos.Request;
 /// </summary>
 public class CreateDirectPaymentRequestDto
 {
-    public Guid FromUserId { get; set; }
-    public Guid ToUserId { get; set; }
+    public Guid FromMemberId { get; set; }
+    public Guid ToMemberId { get; set; }
     public decimal Amount { get; set; }
     public string? Description { get; set; }
 }

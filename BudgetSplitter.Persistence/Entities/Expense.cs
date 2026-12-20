@@ -5,7 +5,8 @@ namespace Persistence;
 
 public class Expense
 {
-    public Guid? PayerMemberId { get; set; }
+    public Guid PayerMemberId { get; set; }
+    public GroupMember PayerMember { get; set; } = null!;
 
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -14,9 +15,8 @@ public class Expense
     public Guid GroupId { get; set; }
     public Group Group { get; set; } = null!;
 
-    [Required]
-    public Guid PayerId { get; set; }
-    public User Payer { get; set; } = null!;
+    public Guid? PayerId { get; set; }
+    public User? Payer { get; set; }
 
     [Required]
     public Guid CreatedByUserId { get; set; }

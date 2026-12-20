@@ -32,15 +32,15 @@ namespace BudgetSplitter.App.Controllers
         /// Retrieves all expenses in the group, including unfinished drafts.
         /// </summary>
         /// <param name="groupId">ID of the group.</param>
-        /// <param name="userId">Optional user ID to filter expenses by payer.</param>
+        /// <param name="memberId">Optional group member ID to filter expenses by payer.</param>
         /// <returns>List of ExpenseResponseDto.</returns>
         [HttpGet]
         [RequireGroupPermission(GroupPermission.ViewGroup)]
         public async Task<ActionResult<IEnumerable<ExpenseResponseDto>>> GetExpenses(
             Guid groupId,
-            [FromQuery] Guid? userId = null)
+            [FromQuery] Guid? memberId = null)
         {
-            var expenses = await _expenseService.GetGroupExpensesAsync(groupId);
+            var expenses = await _expenseService.GetGroupExpensesAsync(groupId, payerMemberId: memberId);
             return Ok(expenses);
         }
 
@@ -207,15 +207,15 @@ namespace BudgetSplitter.App.Controllers
         /// </summary>
         /// <param name="groupId">ID of the group.</param>
         /// <param name="expenseId">ID of the expense.</param>
-        /// <param name="userId">ID of the participant to remove.</param>
-        [HttpDelete("{expenseId:guid}/participants/{userId:guid}")]
+        /// <param name="memberId">ID of the participant to remove.</param>
+        [HttpDelete("{expenseId:guid}/participants/{memberId:guid}")]
         public async Task<IActionResult> RemoveExpenseParticipant(
             Guid groupId,
             Guid expenseId,
-            Guid userId)
+            Guid memberId)
         {
             await _groupAuthorization.EnsureExpensePermissionAsync(groupId, expenseId, GroupPermission.UpdateOwnExpense, GroupPermission.UpdateAnyExpense);
-            await _expenseService.RemoveExpenseParticipantAsync(groupId, expenseId, userId);
+            await _expenseService.RemoveExpenseParticipantAsync(groupId, expenseId, memberId);
             return Ok();
         }
 
@@ -223,11 +223,11 @@ namespace BudgetSplitter.App.Controllers
         /// Marks an unpaid participant share as settled manually, or returns it to unpaid state.
         /// The manual status never changes group balances or suggested transfers.
         /// </summary>
-        [HttpPut("{expenseId:guid}/participants/{userId:guid}/settlement")]
+        [HttpPut("{expenseId:guid}/participants/{memberId:guid}/settlement")]
         public async Task<ActionResult<ExpenseResponseDto>> UpdateExpenseShareSettlement(
             Guid groupId,
             Guid expenseId,
-            Guid userId,
+            Guid memberId,
             [FromBody] UpdateExpenseShareSettlementRequestDto dto)
         {
             await _groupAuthorization.EnsureExpensePermissionAsync(
@@ -239,7 +239,7 @@ namespace BudgetSplitter.App.Controllers
             var response = await _expenseService.UpdateExpenseShareSettlementAsync(
                 groupId,
                 expenseId,
-                userId,
+                memberId,
                 dto);
             return Ok(response);
         }

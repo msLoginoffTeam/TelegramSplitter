@@ -1,29 +1,19 @@
 using AuditLogLens.Enrichment;
-using AuditLogLens.Enrichment.Extensions;
+using AuditLogLens.Changes;
+using AuditLogLens.Enrichment.Context;
 using Persistence;
 
 namespace BudgetSplitter.App.Audit;
 
-/// <summary>
-/// Represents changes in the UserGroups join table as a readable Members collection on Group.
-/// </summary>
 public sealed class GroupMembersAuditEnricher : AuditEntityEnricherBase
 {
     public override bool CanHandle(Type entityType) => entityType == typeof(Group);
 
-    public override void Configure(IAuditEnrichmentPlanBuilder builder)
+    protected override Task AfterMergeChangeAsync(
+        AuditEnrichmentContext context, AuditChange change, CancellationToken cancellationToken = default)
     {
-        builder.Collection<Group, UserGroup, User>(
-            joinParentKey: membership => membership.GroupId,
-            joinItemKey: membership => membership.UserId,
-            fieldName: "Members",
-            itemValueSelector: user => FormatUser(user));
+        if (change.Entity is Group group && change.State == AuditChangeState.Added)
+            change.NewValues.TryAdd("Members", group.Members.Select(m => m.Label).ToArray());
+        return Task.CompletedTask;
     }
-
-    private static string FormatUser(User user)
-        => !string.IsNullOrWhiteSpace(user.DisplayName)
-            ? user.DisplayName
-            : !string.IsNullOrWhiteSpace(user.Username)
-                ? $"@{user.Username}"
-                : user.TelegramId.ToString();
 }

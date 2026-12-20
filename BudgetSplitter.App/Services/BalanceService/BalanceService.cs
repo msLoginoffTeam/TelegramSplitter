@@ -16,53 +16,55 @@ public class BalanceService : IBalanceService
             .Where(e => e.GroupId == groupId && !e.IsDraft)
             .Select(e => new
             {
-                Creator = e.PayerId,
+                Creator = e.PayerMemberId,
                 CreditPart = e.TotalAmount - (
-                    e.Shares.Where(s => s.UserId == e.PayerId)
+                    e.Shares.Where(s => s.MemberId == e.PayerMemberId)
                         .Select(s => (decimal?)s.Amount)
                         .FirstOrDefault() ?? 0m)
             })
             .GroupBy(x => x.Creator)
-            .Select(g => new { UserId = g.Key, Credit = g.Sum(x => x.CreditPart) })
-            .ToDictionaryAsync(x => x.UserId, x => x.Credit);
+            .Select(g => new { MemberId = g.Key, Credit = g.Sum(x => x.CreditPart) })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Credit);
 
         var owesByUser = await _db.ExpenseShares
             .Where(es => es.Expense.GroupId == groupId
                          && !es.Expense.IsDraft
-                         && es.UserId != es.Expense.PayerId)
-            .GroupBy(es => es.UserId)
-            .Select(g => new { UserId = g.Key, Owes = g.Sum(es => es.Amount) })
-            .ToDictionaryAsync(x => x.UserId, x => x.Owes);
+                         && es.MemberId != es.Expense.PayerMemberId)
+            .GroupBy(es => es.MemberId)
+            .Select(g => new { MemberId = g.Key, Owes = g.Sum(es => es.Amount) })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Owes);
 
         var receivedByUser = await _db.Payments
             .Where(p => p.GroupId == groupId)
-            .GroupBy(p => p.ToUserId)
-            .Select(g => new { UserId = g.Key, Received = g.Sum(p => p.Amount) })
-            .ToDictionaryAsync(x => x.UserId, x => x.Received);
+            .GroupBy(p => p.ToMemberId)
+            .Select(g => new { MemberId = g.Key, Received = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Received);
 
         var sentByUser = await _db.Payments
             .Where(p => p.GroupId == groupId)
-            .GroupBy(p => p.FromUserId)
-            .Select(g => new { UserId = g.Key, Sent = g.Sum(p => p.Amount) })
-            .ToDictionaryAsync(x => x.UserId, x => x.Sent);
+            .GroupBy(p => p.FromMemberId)
+            .Select(g => new { MemberId = g.Key, Sent = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Sent);
 
-        var users = await _db.UserGroups
-            .Where(ug => ug.GroupId == groupId)
-            .Select(ug => ug.User)
+        var members = await _db.GroupMembers.AsNoTracking()
+            .Where(m => m.GroupId == groupId)
+            .OrderBy(m => m.UserId).ThenBy(m => m.Id)
             .ToListAsync();
 
         var result = new BalanceResponseDto();
-        foreach (var u in users)
+        foreach (var u in members)
         {
             var credit = creditByCreator.GetValueOrDefault(u.Id, 0m);
             var owes = owesByUser.GetValueOrDefault(u.Id, 0m);
             var received = receivedByUser.GetValueOrDefault(u.Id, 0m);
             var sent = sentByUser.GetValueOrDefault(u.Id, 0m);
 
+            if (u.RemovedAtUtc != null && credit - owes - received + sent == 0) continue;
+
             result.Balances.Add(new UserBalanceResponseDto
             {
-                UserId = u.Id,
-                DisplayName = u.DisplayName,
+                MemberId = u.Id,
+                DisplayName = u.Name,
                 Username = u.Username,
                 Balance = credit - owes - received + sent
             });
@@ -77,7 +79,7 @@ public class BalanceService : IBalanceService
         var list = balanceDto.Balances
             .Select(b => new
             {
-                UserId = b.UserId,
+                MemberId = b.MemberId,
                 DisplayName = b.DisplayName,
                 Username = b.Username,
                 Balance = Math.Round(b.Balance, 2)
@@ -87,10 +89,10 @@ public class BalanceService : IBalanceService
 
         var debtors = new Queue<(Guid user, decimal amount, string? name, string? username)>(
             list.Where(x => x.Balance < 0)
-                .Select(x => (x.UserId, -x.Balance, x.DisplayName, x.Username))); // amount > 0
+                .Select(x => (x.MemberId, -x.Balance, x.DisplayName, x.Username))); // amount > 0
         var creditors = new Queue<(Guid user, decimal amount, string? name, string? username)>(
             list.Where(x => x.Balance > 0)
-                .Select(x => (x.UserId, x.Balance, x.DisplayName, x.Username))); // amount > 0
+                .Select(x => (x.MemberId, x.Balance, x.DisplayName, x.Username))); // amount > 0
 
         var suggestions = new List<TransferSuggestionDto>();
         
@@ -103,8 +105,8 @@ public class BalanceService : IBalanceService
 
             suggestions.Add(new TransferSuggestionDto
             {
-                FromUserId = debtor,
-                ToUserId = creditor,
+                FromMemberId = debtor,
+                ToMemberId = creditor,
                 Amount = transfer,
                 FromDisplayName = debtorName,
                 FromUsername = debtorUsername,
@@ -147,11 +149,11 @@ public class BalanceService : IBalanceService
     //         .Select(p => new OperationHistoryResponseDto {
     //             Id = p.Id,
     //             Type = p.ExpenseId != null ? "PaymentForExpense" : "DirectPayment",
-    //             InitiatorUserId = p.FromUserId,
+    //             InitiatorUserId = p.FromMemberId,
     //             Timestamp = p.Timestamp,
     //             Description = p.ExpenseId != null
     //                 ? $"Paid {p.Amount}₽ for expense {p.ExpenseId}"
-    //                 : $"Transferred {p.Amount}₽ to user {p.ToUserId}"
+    //                 : $"Transferred {p.Amount}₽ to user {p.ToMemberId}"
     //         }).ToListAsync();
     //
     //     return expenses

@@ -15,20 +15,20 @@ namespace BudgetSplitter.App.Services.PaymentService;
         {
             var payments = await _db.Payments
                 .Where(p => p.GroupId == groupId)
-                .AsNoTracking().Include(payment => payment.FromUser)
-                .Include(payment => payment.ToUser)
+                .AsNoTracking().Include(payment => payment.FromMember)
+                .Include(payment => payment.ToMember)
                 .ToListAsync();
 
             return payments.Select(p => new PaymentResponseDto
             {
                 Id = p.Id,
                 ExpenseId = p.ExpenseId,
-                FromUserId = p.FromUserId,
-                FromDisplayName = p.FromUser.DisplayName,
-                FromUsername = p.FromUser.Username,
-                ToUserId = p.ToUserId,
-                ToDisplayName = p.ToUser.DisplayName,
-                ToUsername = p.ToUser.Username,
+                FromMemberId = p.FromMemberId,
+                FromDisplayName = p.FromMember.Name,
+                FromUsername = p.FromMember.Username,
+                ToMemberId = p.ToMemberId,
+                ToDisplayName = p.ToMember.Name,
+                ToUsername = p.ToMember.Username,
                 CreatedByUserId = p.CreatedByUserId,
                 Amount = p.Amount,
                 Description = p.Description,
@@ -36,25 +36,25 @@ namespace BudgetSplitter.App.Services.PaymentService;
             });
         }
 
-        public async Task<IEnumerable<PaymentResponseDto>> GetUserPaymentsAsync(Guid groupId, Guid userId)
+        public async Task<IEnumerable<PaymentResponseDto>> GetUserPaymentsAsync(Guid groupId, Guid memberId)
         {
             var payments = await _db.Payments
                 .Where(p => p.GroupId == groupId &&
-                            (p.FromUserId == userId || p.ToUserId == userId))
-                .AsNoTracking().Include(payment => payment.FromUser)
-                .Include(payment => payment.ToUser)
+                            (p.FromMemberId == memberId || p.ToMemberId == memberId))
+                .AsNoTracking().Include(payment => payment.FromMember)
+                .Include(payment => payment.ToMember)
                 .ToListAsync();
 
             return payments.Select(p => new PaymentResponseDto
             {
                 Id = p.Id,
                 ExpenseId = p.ExpenseId,
-                FromUserId = p.FromUserId,
-                FromDisplayName = p.FromUser.DisplayName,
-                FromUsername = p.FromUser.Username,
-                ToUserId = p.ToUserId,
-                ToDisplayName = p.ToUser.DisplayName,
-                ToUsername = p.ToUser.Username,
+                FromMemberId = p.FromMemberId,
+                FromDisplayName = p.FromMember.Name,
+                FromUsername = p.FromMember.Username,
+                ToMemberId = p.ToMemberId,
+                ToDisplayName = p.ToMember.Name,
+                ToUsername = p.ToMember.Username,
                 CreatedByUserId = p.CreatedByUserId,
                 Amount = p.Amount,
                 Description = p.Description,
@@ -79,23 +79,24 @@ namespace BudgetSplitter.App.Services.PaymentService;
                     .FirstOrDefaultAsync(e => e.Id == dto.ExpenseId && e.GroupId == groupId)
                     ?? throw new NotFoundException($"Expense {dto.ExpenseId} not found in group {groupId}");
         
-                if (expense.Shares.All(share => share.UserId != dto.FromUserId))
+                if (expense.Shares.All(share => share.MemberId != dto.FromMemberId))
                 {
                     throw new BadRequestException(
-                        $"User {dto.FromUserId} has no share in expense {dto.ExpenseId}");
+                        $"User {dto.FromMemberId} has no share in expense {dto.ExpenseId}");
                 }
 
-                if (dto.FromUserId == expense.PayerId)
+                if (dto.FromMemberId == expense.PayerMemberId)
                 {
                     throw new BadRequestException("Payer cannot create a payment to themselves.");
                 }
         
+                await EnsureActiveMembersAsync(groupId, dto.FromMemberId, expense.PayerMemberId);
                 var payment = new Payment
                 {
                     GroupId = groupId,
                     ExpenseId = expense.Id,
-                    FromUserId = dto.FromUserId,
-                    ToUserId = expense.PayerId,
+                    FromMemberId = dto.FromMemberId,
+                    ToMemberId = expense.PayerMemberId,
                     CreatedByUserId = createdByUserId,
                     Amount = dto.Amount,
                     Description = description,
@@ -108,14 +109,21 @@ namespace BudgetSplitter.App.Services.PaymentService;
                 {
                     Id = payment.Id,
                     ExpenseId = payment.ExpenseId,
-                    FromUserId = payment.FromUserId,
-                    ToUserId = payment.ToUserId,
+                    FromMemberId = payment.FromMemberId,
+                    ToMemberId = payment.ToMemberId,
                     CreatedByUserId = payment.CreatedByUserId,
                     Amount = payment.Amount,
                     Description = payment.Description,
                     Timestamp = payment.Timestamp
                 };
             });
+        }
+
+        private async Task EnsureActiveMembersAsync(Guid groupId, Guid from, Guid to)
+        {
+            if (await _db.GroupMembers.CountAsync(m => m.GroupId == groupId && m.RemovedAtUtc == null &&
+                                                       (m.Id == from || m.Id == to)) != 2)
+                throw new BadRequestException("Both participants must be active group members.");
         }
 
         public async Task<PaymentResponseDto> CreateDirectPaymentAsync(
@@ -125,25 +133,19 @@ namespace BudgetSplitter.App.Services.PaymentService;
         {
             EnsurePositiveAmount(dto.Amount);
             var description = NormalizeDescription(dto.Description);
-            if (dto.FromUserId == dto.ToUserId)
+            if (dto.FromMemberId == dto.ToMemberId)
             {
                 throw new BadRequestException("Payment sender and recipient must be different users.");
             }
 
-            var members = await _db.UserGroups
-                .Where(ug => ug.GroupId == groupId && 
-                            (ug.UserId == dto.FromUserId || ug.UserId == dto.ToUserId))
-                .Select(ug => ug.UserId)
-                .ToListAsync();
-            if (!members.Contains(dto.FromUserId) || !members.Contains(dto.ToUserId))
-                throw new BadRequestException("One or both users are not in the group");
+            await EnsureActiveMembersAsync(groupId, dto.FromMemberId, dto.ToMemberId);
 
             var payment = new Payment
             {
                 GroupId = groupId,
                 ExpenseId = null,
-                FromUserId = dto.FromUserId,
-                ToUserId = dto.ToUserId,
+                FromMemberId = dto.FromMemberId,
+                ToMemberId = dto.ToMemberId,
                 CreatedByUserId = createdByUserId,
                 Amount = dto.Amount,
                 Description = description,
@@ -156,8 +158,8 @@ namespace BudgetSplitter.App.Services.PaymentService;
             {
                 Id = payment.Id,
                 ExpenseId = payment.ExpenseId,
-                FromUserId = payment.FromUserId,
-                ToUserId = payment.ToUserId,
+                FromMemberId = payment.FromMemberId,
+                ToMemberId = payment.ToMemberId,
                 CreatedByUserId = payment.CreatedByUserId,
                 Amount = payment.Amount,
                 Description = payment.Description,
@@ -184,7 +186,7 @@ namespace BudgetSplitter.App.Services.PaymentService;
                      await LockExpenseAsync(expenseId);
                      await _db.Entry(payment).ReloadAsync();
                      if (!await _db.ExpenseShares.AnyAsync(
-                             share => share.ExpenseId == expenseId && share.UserId == payment.FromUserId))
+                             share => share.ExpenseId == expenseId && share.MemberId == payment.FromMemberId))
                      {
                          throw new BadRequestException("Share not found");
                      }

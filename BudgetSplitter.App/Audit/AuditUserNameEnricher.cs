@@ -10,15 +10,10 @@ public sealed class AuditUserNameEnricher : AuditEntityEnricherBase
 {
     private static readonly HashSet<string> UserIdPropertyNames =
     [
-        nameof(Expense.PayerId),
         nameof(Expense.CreatedByUserId),
-        nameof(Payment.FromUserId),
-        nameof(Payment.ToUserId),
         nameof(Payment.CreatedByUserId),
         nameof(Group.CreatedById),
         nameof(Group.OwnerId),
-        nameof(UserGroup.UserId),
-        nameof(GroupMemberPermission.UserId),
         "MemberUserId"
     ];
 

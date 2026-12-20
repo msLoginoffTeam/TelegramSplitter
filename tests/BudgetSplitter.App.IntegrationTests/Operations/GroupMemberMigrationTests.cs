@@ -56,6 +56,16 @@ public sealed class GroupMemberMigrationTests : IClassFixture<PostgreSqlFixture>
         Assert.Equal(before, await ReadLegacyRows(db));
         await migrator.MigrateAsync(target);
 
+        await db.Database.ExecuteSqlAsync($"""
+            DELETE FROM "GroupMemberPermissions" WHERE "GroupId" = {a} AND "UserId" = {guest}
+            """);
+        var drift = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync());
+        Assert.Contains("differs from legacy", drift.MessageText);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO "GroupMemberPermissions" ("GroupId","UserId","Permission") VALUES ({a},{guest},1)
+            """);
+        await migrator.MigrateAsync();
+        Assert.Equal(before, await ReadLegacyRows(db));
         var members = await db.GroupMembers.ToDictionaryAsync(m => (m.GroupId, m.UserId!.Value));
         Assert.Equal(4, members.Count);
         Assert.Single(members.Values, m => m.RemovedAtUtc != null);
@@ -74,7 +84,7 @@ public sealed class GroupMemberMigrationTests : IClassFixture<PostgreSqlFixture>
         Assert.All(expenses.Values, e =>
         {
             Assert.Equal(owner, e.CreatedByUserId);
-            Assert.Equal(members[(e.GroupId, e.PayerId)].Id, e.PayerMemberId);
+            Assert.Equal(members[(e.GroupId, e.PayerId!.Value)].Id, e.PayerMemberId);
         });
         var shares = await db.ExpenseShares.IgnoreQueryFilters().ToListAsync();
         Assert.Equal(2, shares.Count);
@@ -83,15 +93,15 @@ public sealed class GroupMemberMigrationTests : IClassFixture<PostgreSqlFixture>
         {
             var group = expenses[share.ExpenseId].GroupId;
             Assert.Equal(group, share.GroupId);
-            Assert.Equal(members[(group, share.UserId)].Id, share.MemberId);
+            Assert.Equal(members[(group, share.UserId!.Value)].Id, share.MemberId);
         }
         var payments = await db.Payments.IgnoreQueryFilters().ToListAsync();
         Assert.Equal(2, payments.Count);
         Assert.Equal(1.23m, payments.Single(p => !p.IsDeleted).Amount);
         foreach (var p in payments)
         {
-            Assert.Equal(members[(p.GroupId, p.FromUserId)].Id, p.FromMemberId);
-            Assert.Equal(members[(p.GroupId, p.ToUserId)].Id, p.ToMemberId);
+            Assert.Equal(members[(p.GroupId, p.FromUserId!.Value)].Id, p.FromMemberId);
+            Assert.Equal(members[(p.GroupId, p.ToUserId!.Value)].Id, p.ToMemberId);
         }
         var wrongMember = members[(b, guest)].Id;
         var rejected = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlAsync(

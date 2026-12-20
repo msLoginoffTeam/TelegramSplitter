@@ -74,11 +74,11 @@ public sealed class GroupPermissionAuthorizationFilterTests
 
         public Task EnsurePaymentPermissionAsync(Guid groupId, Guid paymentId, GroupPermission ownPermission, GroupPermission anyPermission, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<UserGroup> GetMembershipAsync(Guid groupId, CancellationToken cancellationToken = default) => Task.FromResult(new UserGroup
+        public Task<GroupMember> GetMembershipAsync(Guid groupId, CancellationToken cancellationToken = default) => Task.FromResult(new GroupMember
         {
             GroupId = groupId,
             UserId = Guid.NewGuid(),
-            Permissions = permissions.Select(permission => new GroupMemberPermission { Permission = permission }).ToList()
+            Permissions = permissions.Select(permission => new MemberPermission { Permission = permission }).ToList()
         });
     }
 }

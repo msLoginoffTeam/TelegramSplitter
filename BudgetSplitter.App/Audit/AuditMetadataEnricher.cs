@@ -31,7 +31,8 @@ public sealed class AuditMetadataEnricher(IHttpContextAccessor httpContextAccess
         var groupId = change.Entity switch
         {
             Group group => group.Id,
-            UserGroup membership => membership.GroupId,
+            ExpenseShare share => share.GroupId,
+            GroupMember membership => membership.GroupId,
             Expense expense => expense.GroupId,
             Payment payment => payment.GroupId,
             GroupInvite invite => invite.GroupId,

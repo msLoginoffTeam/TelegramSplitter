@@ -15,7 +15,10 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
     public override void Configure(IAuditEnrichmentPlanBuilder builder)
     {
         builder.Lookup<Expense, Guid>(expense => expense.Id, ExtractExpenseIds);
-        builder.Lookup<User, Guid>(user => user.Id, ExtractUserIds);
+        builder.Lookup<GroupMember, Guid>(m => m.Id, change => ExtractOperationReferences(change)
+            .Where(r => r.FieldName != "Author").Select(r => (object?)r.ReferenceId));
+        builder.Lookup<User, Guid>(user => user.Id, change => ExtractOperationReferences(change)
+            .Where(r => r.FieldName == "Author").Select(r => (object?)r.ReferenceId));
     }
 
     protected override Task AfterMergeChangeAsync(
@@ -26,6 +29,8 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
         var expensesById = context
             .GetLoaded<Expense>(nameof(Expense.Id))
             .ToDictionary(expense => expense.Id);
+        var membersById = context.GetLoaded<GroupMember>(nameof(GroupMember.Id))
+            .ToDictionary(m => m.Id, m => m.Label);
         var usersById = context
             .GetLoaded<User>(nameof(User.Id))
             .ToDictionary(user => user.Id, FormatUser);
@@ -61,9 +66,10 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
             AddContextValue(change, nameof(Payment.Timestamp), payment.Timestamp, onlyWhenMissing: true);
         }
 
-        foreach (var reference in ExtractUserReferences(change))
+        foreach (var reference in ExtractOperationReferences(change))
         {
-            if (usersById.TryGetValue(reference.UserId, out var userName))
+            var labels = reference.FieldName == "Author" ? usersById : membersById;
+            if (labels.TryGetValue(reference.ReferenceId, out var userName))
             {
                 AddContextValue(change, reference.FieldName, userName);
             }
@@ -95,40 +101,35 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
         }
     }
 
-    private static IEnumerable<object?> ExtractUserIds(AuditChange change)
-    {
-        return ExtractUserReferences(change).Select(reference => (object?)reference.UserId);
-    }
-
-    private static IEnumerable<UserReference> ExtractUserReferences(AuditChange change)
+    private static IEnumerable<OperationReference> ExtractOperationReferences(AuditChange change)
     {
         switch (change.Entity)
         {
-            case ExpenseShare share when share.UserId != Guid.Empty:
-                yield return new UserReference("Participant", share.UserId);
+            case ExpenseShare share when share.MemberId != Guid.Empty:
+                yield return new OperationReference("Participant", share.MemberId);
                 yield break;
             case Payment payment:
-                if (payment.FromUserId != Guid.Empty)
+                if (payment.FromMemberId != Guid.Empty)
                 {
-                    yield return new UserReference("FromParticipant", payment.FromUserId);
+                    yield return new OperationReference("FromParticipant", payment.FromMemberId);
                 }
-                if (payment.ToUserId != Guid.Empty)
+                if (payment.ToMemberId != Guid.Empty)
                 {
-                    yield return new UserReference("ToParticipant", payment.ToUserId);
+                    yield return new OperationReference("ToParticipant", payment.ToMemberId);
                 }
                 if (payment.CreatedByUserId != Guid.Empty)
                 {
-                    yield return new UserReference("Author", payment.CreatedByUserId);
+                    yield return new OperationReference("Author", payment.CreatedByUserId);
                 }
                 yield break;
             case Expense expense:
-                if (expense.PayerId != Guid.Empty)
+                if (expense.PayerMemberId != Guid.Empty)
                 {
-                    yield return new UserReference("Payer", expense.PayerId);
+                    yield return new OperationReference("Payer", expense.PayerMemberId);
                 }
                 if (expense.CreatedByUserId != Guid.Empty)
                 {
-                    yield return new UserReference("Author", expense.CreatedByUserId);
+                    yield return new OperationReference("Author", expense.CreatedByUserId);
                 }
                 yield break;
         }
@@ -161,5 +162,5 @@ public sealed class OperationReferenceAuditEnricher : AuditEntityEnricherBase
     private static bool WasSoftDeleted(AuditChange change)
         => change.NewValues.TryGetValue(nameof(Expense.IsDeleted), out var value) && value is true;
 
-    private sealed record UserReference(string FieldName, Guid UserId);
+    private sealed record OperationReference(string FieldName, Guid ReferenceId);
 }

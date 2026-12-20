@@ -5,6 +5,6 @@ namespace BudgetSplitter.Common.Dtos;
 /// </summary>
 public class ExpenseShareCreateDto
 {
-    public Guid UserId { get; set; }
+    public Guid MemberId { get; set; }
     public decimal Amount { get; set; }
 }

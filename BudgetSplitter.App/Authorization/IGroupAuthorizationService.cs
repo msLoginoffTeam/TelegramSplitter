@@ -9,5 +9,5 @@ public interface IGroupAuthorizationService
     Task EnsureOwnerAsync(Guid groupId, CancellationToken cancellationToken = default);
     Task EnsureExpensePermissionAsync(Guid groupId, Guid expenseId, GroupPermission ownPermission, GroupPermission anyPermission, CancellationToken cancellationToken = default);
     Task EnsurePaymentPermissionAsync(Guid groupId, Guid paymentId, GroupPermission ownPermission, GroupPermission anyPermission, CancellationToken cancellationToken = default);
-    Task<UserGroup> GetMembershipAsync(Guid groupId, CancellationToken cancellationToken = default);
+    Task<GroupMember> GetMembershipAsync(Guid groupId, CancellationToken cancellationToken = default);
 }

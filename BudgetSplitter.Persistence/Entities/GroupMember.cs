@@ -7,6 +7,11 @@ public sealed class GroupMember
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid GroupId { get; set; }
     public Guid? UserId { get; set; }
+    public User? User { get; set; }
+    public ICollection<MemberPermission> Permissions { get; init; } = new List<MemberPermission>();
+    public string? Name => User?.DisplayName ?? DisplayName;
+    public string? Username => User?.Username ?? ExpectedUsername;
+    public string Label => Name ?? (Username is null ? User?.TelegramId.ToString() ?? Id.ToString() : $"@{Username}");
     public string? DisplayName { get; set; }
     public string? ExpectedUsername { get; set; }
     public DateTime? CreatedAtUtc { get; set; }

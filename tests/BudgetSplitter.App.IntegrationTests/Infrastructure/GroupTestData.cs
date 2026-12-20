@@ -4,7 +4,7 @@ using Persistence;
 
 namespace BudgetSplitter.App.IntegrationTests.Infrastructure;
 
-public sealed record SeededGroup(Guid GroupId, IReadOnlyDictionary<long, Guid> UserIds);
+public sealed record SeededGroup(Guid GroupId, IReadOnlyDictionary<long, Guid> UserIds, IReadOnlyDictionary<long, Guid> MemberIds);
 
 public static class GroupTestData
 {
@@ -33,7 +33,8 @@ public static class GroupTestData
         AddMembership(db, group.Id, users[3].Id, GroupRole.Viewer);
         await db.SaveChangesAsync();
 
-        return new SeededGroup(group.Id, users.ToDictionary(user => user.TelegramId, user => user.Id));
+        return new SeededGroup(group.Id, users.ToDictionary(user => user.TelegramId, user => user.Id),
+            db.GroupMembers.Local.ToDictionary(m => m.User!.TelegramId, m => m.Id));
     }
 
     public static async Task<Guid> SeedExpenseAsync(
@@ -41,12 +42,12 @@ public static class GroupTestData
         Guid groupId,
         Guid payerId,
         Guid createdByUserId,
-        IEnumerable<(Guid UserId, decimal Amount)>? shares = null)
+        IEnumerable<(Guid MemberId, decimal Amount)>? shares = null)
     {
         var expense = new Expense
         {
             GroupId = groupId,
-            PayerId = payerId,
+            PayerMemberId = payerId,
             CreatedByUserId = createdByUserId,
             Title = "Original title",
             TotalAmount = 100,
@@ -57,12 +58,13 @@ public static class GroupTestData
         db.Expenses.Add(expense);
         if (shares is not null)
         {
-            foreach (var (userId, amount) in shares)
+            foreach (var (memberId, amount) in shares)
             {
                 db.ExpenseShares.Add(new ExpenseShare
                 {
                     ExpenseId = expense.Id,
-                    UserId = userId,
+                    MemberId = memberId,
+                    GroupId = groupId,
                     Amount = amount
                 });
             }
@@ -88,13 +90,10 @@ public static class GroupTestData
 
     private static void AddMembership(AppDbContext db, Guid groupId, Guid userId, GroupRole role)
     {
-        db.UserGroups.Add(new UserGroup { GroupId = groupId, UserId = userId });
-        db.GroupMemberPermissions.AddRange(GroupRolePresets.GetPermissions(role).Select(permission => new GroupMemberPermission
-        {
-            GroupId = groupId,
-            UserId = userId,
-            Permission = permission
-        }));
+        var member = new GroupMember { GroupId = groupId, UserId = userId };
+        foreach (var permission in GroupRolePresets.GetPermissions(role))
+            member.Permissions.Add(new MemberPermission { Permission = permission });
+        db.GroupMembers.Add(member);
     }
 }
 

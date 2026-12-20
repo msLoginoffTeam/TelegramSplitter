@@ -7,7 +7,7 @@ namespace BudgetSplitter.App.Services.ExpenseService;
 public interface IExpenseService
 {
     Task<IEnumerable<ExpenseResponseDto>>
-        GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true);
+        GetGroupExpensesAsync(Guid groupId, bool includeDrafts = true, Guid? payerMemberId = null);
 
     Task<IEnumerable<MemberExpenseResponseDto>> GetMemberExpensesAsync(
         Guid groupId,
@@ -49,11 +49,11 @@ public interface IExpenseService
     Task RemoveExpenseParticipantAsync(
         Guid groupId,
         Guid expenseId,
-        Guid userId);
+        Guid memberId);
 
     Task<ExpenseResponseDto> UpdateExpenseShareSettlementAsync(
         Guid groupId,
         Guid expenseId,
-        Guid userId,
+        Guid memberId,
         UpdateExpenseShareSettlementRequestDto dto);
 }

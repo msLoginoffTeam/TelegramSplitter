@@ -71,14 +71,14 @@ namespace BudgetSplitter.App.Controllers
         /// <summary>
         /// Retrieves expenses where a selected group member paid or has a share.
         /// </summary>
-        [HttpGet("{groupId:guid}/users/{userId:guid}/expenses")]
+        [HttpGet("{groupId:guid}/members/{memberId:guid}/expenses")]
         [RequireGroupPermission(GroupPermission.ViewGroup)]
         public async Task<ActionResult<IEnumerable<MemberExpenseResponseDto>>> GetMemberExpenses(
             Guid groupId,
-            Guid userId,
+            Guid memberId,
             [FromQuery] MemberExpenseInvolvement involvement = MemberExpenseInvolvement.All)
         {
-            return Ok(await _expenseService.GetMemberExpensesAsync(groupId, userId, involvement));
+            return Ok(await _expenseService.GetMemberExpensesAsync(groupId, memberId, involvement));
         }
 
         /// <summary>

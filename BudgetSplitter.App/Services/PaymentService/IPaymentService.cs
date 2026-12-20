@@ -13,7 +13,7 @@ public interface IPaymentService
     /// <summary>
     /// Получить платежи, где участвует пользователь (как отправитель или получатель)
     /// </summary>
-    Task<IEnumerable<PaymentResponseDto>> GetUserPaymentsAsync(Guid groupId, Guid userId);
+    Task<IEnumerable<PaymentResponseDto>> GetUserPaymentsAsync(Guid groupId, Guid memberId);
 
     /// <summary>
     /// Создать оплату конкретной траты

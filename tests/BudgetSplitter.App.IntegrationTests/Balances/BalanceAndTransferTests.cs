@@ -13,15 +13,15 @@ public sealed class BalanceAndTransferTests(PostgreSqlFixture database) : Integr
     public async Task BalancesAndTransfers_ReflectExpenseSharesAndSettleEveryDebt()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var adminId = data.UserIds[GroupTestTelegramIds.Admin];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
-        var viewerId = data.UserIds[GroupTestTelegramIds.Viewer];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var adminId = data.MemberIds[GroupTestTelegramIds.Admin];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
+        var viewerId = data.MemberIds[GroupTestTelegramIds.Viewer];
         await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 40), (adminId, 30), (memberId, 20), (viewerId, 10)]);
 
         using var balanceResponse = await SendAuthenticatedAsync(
@@ -40,7 +40,7 @@ public sealed class BalanceAndTransferTests(PostgreSqlFixture database) : Integr
         Assert.NotNull(balances);
         Assert.NotNull(transfers);
 
-        var currentBalances = balances.Balances.ToDictionary(balance => balance.UserId, balance => balance.Balance);
+        var currentBalances = balances.Balances.ToDictionary(balance => balance.MemberId, balance => balance.Balance);
         Assert.Equal(60, currentBalances[ownerId]);
         Assert.Equal(-30, currentBalances[adminId]);
         Assert.Equal(-20, currentBalances[memberId]);
@@ -49,18 +49,18 @@ public sealed class BalanceAndTransferTests(PostgreSqlFixture database) : Integr
         Assert.All(transfers.Transfers, transfer =>
         {
             Assert.True(transfer.Amount > 0);
-            Assert.True(currentBalances[transfer.FromUserId] < 0);
-            Assert.True(currentBalances[transfer.ToUserId] > 0);
+            Assert.True(currentBalances[transfer.FromMemberId] < 0);
+            Assert.True(currentBalances[transfer.ToMemberId] > 0);
         });
         Assert.DoesNotContain(
             transfers.Transfers,
             first => transfers.Transfers.Any(second =>
-                first.FromUserId == second.ToUserId && first.ToUserId == second.FromUserId));
+                first.FromMemberId == second.ToMemberId && first.ToMemberId == second.FromMemberId));
 
         foreach (var transfer in transfers.Transfers)
         {
-            currentBalances[transfer.FromUserId] += transfer.Amount;
-            currentBalances[transfer.ToUserId] -= transfer.Amount;
+            currentBalances[transfer.FromMemberId] += transfer.Amount;
+            currentBalances[transfer.ToMemberId] -= transfer.Amount;
         }
 
         Assert.All(currentBalances.Values, balance => Assert.Equal(0, balance));

@@ -19,6 +19,7 @@ public class Group
     public Guid OwnerId { get; set; }
     public User Owner { get; set; } = null!;
 
+    public ICollection<GroupMember> Members { get; } = new List<GroupMember>();
     public ICollection<UserGroup> UserGroups { get; set; } = new List<UserGroup>();
     public ICollection<Expense> Expenses { get; set; } = new List<Expense>();
     public ICollection<Payment> Payments { get; set; } = new List<Payment>();

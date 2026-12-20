@@ -73,13 +73,13 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
     public async Task UpdateExpense_UpdatesExistingSharesAndWritesAmountChanges()
     {
         var seededGroup = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = seededGroup.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = seededGroup.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = seededGroup.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = seededGroup.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             seededGroup.GroupId,
             ownerId,
-            ownerId,
+            seededGroup.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         Dictionary<Guid, Guid> before;
@@ -87,7 +87,7 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
         {
             before = await db.ExpenseShares
                 .Where(share => share.ExpenseId == expenseId)
-                .ToDictionaryAsync(share => share.UserId, share => share.Id);
+                .ToDictionaryAsync(share => share.MemberId, share => share.Id);
         }
 
         using var request = new HttpRequestMessage(
@@ -98,11 +98,11 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
             {
                 Title = "Updated expense",
                 TotalAmount = 100,
-                PayerId = ownerId,
+                PayerMemberId = ownerId,
                 Shares =
                 [
-                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 60 },
-                    new ExpenseShareCreateDto { UserId = memberId, Amount = 40 }
+                    new ExpenseShareCreateDto { MemberId = ownerId, Amount = 60 },
+                    new ExpenseShareCreateDto { MemberId = memberId, Amount = 40 }
                 ]
             })
         };
@@ -118,7 +118,7 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
         {
             var after = await db.ExpenseShares
                 .Where(share => share.ExpenseId == expenseId)
-                .ToDictionaryAsync(share => share.UserId, share => new { share.Id, share.Amount });
+                .ToDictionaryAsync(share => share.MemberId, share => new { share.Id, share.Amount });
             Assert.Equal(before[ownerId], after[ownerId].Id);
             Assert.Equal(before[memberId], after[memberId].Id);
             Assert.Equal(60, after[ownerId].Amount);
@@ -143,8 +143,8 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
     public async Task UpdatePayment_WritesReadableSenderAndRecipientContext()
     {
         var seededGroup = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = seededGroup.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = seededGroup.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = seededGroup.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = seededGroup.MemberIds[GroupTestTelegramIds.Member];
 
         using var createRequest = new HttpRequestMessage(
             HttpMethod.Post,
@@ -152,8 +152,8 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
         {
             Content = JsonContent.Create(new CreateDirectPaymentRequestDto
             {
-                FromUserId = ownerId,
-                ToUserId = memberId,
+                FromMemberId = ownerId,
+                ToMemberId = memberId,
                 Amount = 10
             })
         };
@@ -196,13 +196,13 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
     public async Task ManualSettlement_WritesShareHistoryWithExpenseAndParticipantContext()
     {
         var seededGroup = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = seededGroup.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = seededGroup.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = seededGroup.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = seededGroup.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             seededGroup.GroupId,
             ownerId,
-            ownerId,
+            seededGroup.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         using var request = new HttpRequestMessage(
@@ -238,13 +238,13 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
     public async Task DeleteExpense_WritesAuditedSoftDeleteForExpenseAndLinkedPayment()
     {
         var seededGroup = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = seededGroup.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = seededGroup.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = seededGroup.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = seededGroup.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             seededGroup.GroupId,
             ownerId,
-            ownerId,
+            seededGroup.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         using var createPaymentRequest = new HttpRequestMessage(
@@ -254,7 +254,7 @@ public sealed class AuditLogTests(PostgreSqlFixture database) : IntegrationTestB
             Content = JsonContent.Create(new CreatePaymentForExpenseRequestDto
             {
                 ExpenseId = expenseId,
-                FromUserId = memberId,
+                FromMemberId = memberId,
                 Amount = 30,
                 Description = "Payment kept in history"
             })

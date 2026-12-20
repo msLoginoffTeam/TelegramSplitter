@@ -8,7 +8,7 @@ public class CreateExpenseRequestDto
     public string Title { get; set; } = null!;
     public string? Description { get; set; }
     public decimal TotalAmount { get; set; }
-    public Guid PayerId { get; set; }
+    public Guid PayerMemberId { get; set; }
     /// <summary>
     /// Explicitly assigned shares, including the payer when they have a share.
     /// The server derives draft status from the difference between this sum and TotalAmount.

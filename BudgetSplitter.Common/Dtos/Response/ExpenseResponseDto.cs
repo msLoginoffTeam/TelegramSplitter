@@ -9,7 +9,7 @@ public class ExpenseResponseDto
     public string Title { get; set; } = null!;
     public string? Description { get; set; }
     public decimal TotalAmount { get; set; }
-    public Guid PayerId { get; set; }
+    public Guid PayerMemberId { get; set; }
     public string? PayerName { get; set; }
     public string? PayerUsername { get; set; }
     public Guid CreatedByUserId { get; set; }

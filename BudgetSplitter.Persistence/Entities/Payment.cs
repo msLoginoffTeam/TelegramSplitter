@@ -5,8 +5,10 @@ namespace Persistence;
 
 public class Payment
 {
-    public Guid? FromMemberId { get; set; }
-    public Guid? ToMemberId { get; set; }
+    public Guid FromMemberId { get; set; }
+    public GroupMember FromMember { get; set; } = null!;
+    public Guid ToMemberId { get; set; }
+    public GroupMember ToMember { get; set; } = null!;
 
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -15,13 +17,11 @@ public class Payment
     public Guid GroupId { get; set; }
     public Group Group { get; set; } = null!;
 
-    [Required]
-    public Guid FromUserId { get; set; }
-    public User FromUser { get; set; } = null!;
+    public Guid? FromUserId { get; set; }
+    public User? FromUser { get; set; }
 
-    [Required]
-    public Guid ToUserId { get; set; }
-    public User ToUser { get; set; } = null!;
+    public Guid? ToUserId { get; set; }
+    public User? ToUser { get; set; }
 
     [Required]
     public Guid CreatedByUserId { get; set; }

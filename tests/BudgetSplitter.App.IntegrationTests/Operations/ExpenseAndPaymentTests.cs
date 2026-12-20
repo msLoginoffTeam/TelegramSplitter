@@ -17,32 +17,32 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task GetMemberExpenses_ReturnsCompactMemberViewAndFiltersInvolvement()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
-        var adminId = data.UserIds[GroupTestTelegramIds.Admin];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
+        var adminId = data.MemberIds[GroupTestTelegramIds.Admin];
         var participantOnlyId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
         var payerOnlyId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             memberId,
-            memberId,
+            data.UserIds[GroupTestTelegramIds.Member],
             [(ownerId, 100)]);
         var bothId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             memberId,
-            memberId,
+            data.UserIds[GroupTestTelegramIds.Member],
             [(memberId, 40), (ownerId, 60)]);
         await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             adminId,
-            adminId,
+            data.UserIds[GroupTestTelegramIds.Admin],
             [(ownerId, 100)]);
 
         await using (var db = GroupTestData.CreateDbContext(Database))
@@ -57,9 +57,9 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             {
                 GroupId = data.GroupId,
                 ExpenseId = participantOnlyId,
-                FromUserId = memberId,
-                ToUserId = ownerId,
-                CreatedByUserId = memberId,
+                FromMemberId = memberId,
+                ToMemberId = ownerId,
+                CreatedByUserId = data.UserIds[GroupTestTelegramIds.Member],
                 Amount = 10
             });
             await db.SaveChangesAsync();
@@ -67,7 +67,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         using var allResponse = await SendAuthenticatedAsync(
             HttpMethod.Get,
-            $"/api/groups/{data.GroupId}/users/{memberId}/expenses?involvement=all",
+            $"/api/groups/{data.GroupId}/members/{memberId}/expenses?involvement=all",
             GroupTestTelegramIds.Viewer);
         var allExpenses = await allResponse.Content.ReadFromJsonAsync<List<MemberExpenseResponseDto>>();
 
@@ -88,7 +88,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         using var payerResponse = await SendAuthenticatedAsync(
             HttpMethod.Get,
-            $"/api/groups/{data.GroupId}/users/{memberId}/expenses?involvement=payer",
+            $"/api/groups/{data.GroupId}/members/{memberId}/expenses?involvement=payer",
             GroupTestTelegramIds.Viewer);
         var payerExpenses = await payerResponse.Content.ReadFromJsonAsync<List<MemberExpenseResponseDto>>();
 
@@ -101,7 +101,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         using var participantResponse = await SendAuthenticatedAsync(
             HttpMethod.Get,
-            $"/api/groups/{data.GroupId}/users/{memberId}/expenses?involvement=participant",
+            $"/api/groups/{data.GroupId}/members/{memberId}/expenses?involvement=participant",
             GroupTestTelegramIds.Viewer);
         var participantExpenses = await participantResponse.Content.ReadFromJsonAsync<List<MemberExpenseResponseDto>>();
 
@@ -120,7 +120,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         using var response = await SendAuthenticatedAsync(
             HttpMethod.Get,
-            $"/api/groups/{data.GroupId}/users/{Guid.NewGuid()}/expenses",
+            $"/api/groups/{data.GroupId}/members/{Guid.NewGuid()}/expenses",
             GroupTestTelegramIds.Viewer);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -130,17 +130,17 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task CreateExpense_StoresExplicitFullyDistributedShares()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var requestDto = new CreateExpenseRequestDto
         {
             Title = "Dinner",
             TotalAmount = 100,
-            PayerId = ownerId,
+            PayerMemberId = ownerId,
             Shares =
             [
-                new ExpenseShareCreateDto { UserId = ownerId, Amount = 70 },
-                new ExpenseShareCreateDto { UserId = memberId, Amount = 30 }
+                new ExpenseShareCreateDto { MemberId = ownerId, Amount = 70 },
+                new ExpenseShareCreateDto { MemberId = memberId, Amount = 30 }
             ]
         };
 
@@ -153,29 +153,29 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await using var db = GroupTestData.CreateDbContext(Database);
         var expense = await db.Expenses.Include(expense => expense.Shares).SingleAsync();
-        Assert.Equal(memberId, expense.CreatedByUserId);
-        Assert.Equal(ownerId, expense.PayerId);
+        Assert.Equal(data.UserIds[GroupTestTelegramIds.Member], expense.CreatedByUserId);
+        Assert.Equal(ownerId, expense.PayerMemberId);
         Assert.False(expense.IsDraft);
         Assert.Equal(100, expense.Shares.Sum(share => share.Amount));
-        Assert.Contains(expense.Shares, share => share.UserId == ownerId && share.Amount == 70);
-        Assert.Contains(expense.Shares, share => share.UserId == memberId && share.Amount == 30);
+        Assert.Contains(expense.Shares, share => share.MemberId == ownerId && share.Amount == 70);
+        Assert.Contains(expense.Shares, share => share.MemberId == memberId && share.Amount == 30);
     }
 
     [Fact]
     public async Task CreateExpense_RejectsInvalidParticipantsAndDoesNotPersistAnything()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var requestDto = new CreateExpenseRequestDto
         {
             Title = "Invalid expense",
             TotalAmount = 100,
-            PayerId = ownerId,
+            PayerMemberId = ownerId,
             Shares =
             [
-                new ExpenseShareCreateDto { UserId = memberId, Amount = 20 },
-                new ExpenseShareCreateDto { UserId = memberId, Amount = 20 }
+                new ExpenseShareCreateDto { MemberId = memberId, Amount = 20 },
+                new ExpenseShareCreateDto { MemberId = memberId, Amount = 20 }
             ]
         };
 
@@ -201,7 +201,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         {
             Title = "Invalid total",
             TotalAmount = totalAmount,
-            PayerId = data.UserIds[GroupTestTelegramIds.Owner]
+            PayerMemberId = data.MemberIds[GroupTestTelegramIds.Owner]
         };
 
         using var response = await SendAuthenticatedAsync(
@@ -217,8 +217,8 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task DraftExpense_ExcludesItsSharesUntilFullyDistributedButKeepsRecordedPayments()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
 
         using var createResponse = await SendAuthenticatedAsync(
             HttpMethod.Post,
@@ -228,11 +228,11 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             {
                 Title = "Не до конца распределено",
                 TotalAmount = 100,
-                PayerId = ownerId,
+                PayerMemberId = ownerId,
                 Shares =
                 [
-                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 20 },
-                    new ExpenseShareCreateDto { UserId = memberId, Amount = 30 }
+                    new ExpenseShareCreateDto { MemberId = ownerId, Amount = 20 },
+                    new ExpenseShareCreateDto { MemberId = memberId, Amount = 30 }
                 ]
             }));
         var draft = await createResponse.Content.ReadFromJsonAsync<ExpenseResponseDto>();
@@ -258,14 +258,14 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             JsonContent.Create(new CreatePaymentForExpenseRequestDto
             {
                 ExpenseId = draft.Id,
-                FromUserId = memberId,
+                FromMemberId = memberId,
                 Amount = 50
             }));
         Assert.Equal(HttpStatusCode.OK, paymentResponse.StatusCode);
 
         var balancesAfterPayment = await GetBalancesAsync(data.GroupId);
-        Assert.Equal(-50, balancesAfterPayment.Single(balance => balance.UserId == ownerId).Balance);
-        Assert.Equal(50, balancesAfterPayment.Single(balance => balance.UserId == memberId).Balance);
+        Assert.Equal(-50, balancesAfterPayment.Single(balance => balance.MemberId == ownerId).Balance);
+        Assert.Equal(50, balancesAfterPayment.Single(balance => balance.MemberId == memberId).Balance);
 
         using var updateResponse = await SendAuthenticatedAsync(
             HttpMethod.Put,
@@ -275,11 +275,11 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             {
                 Title = draft.Title,
                 TotalAmount = 100,
-                PayerId = ownerId,
+                PayerMemberId = ownerId,
                 Shares =
                 [
-                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 20 },
-                    new ExpenseShareCreateDto { UserId = memberId, Amount = 80 }
+                    new ExpenseShareCreateDto { MemberId = ownerId, Amount = 20 },
+                    new ExpenseShareCreateDto { MemberId = memberId, Amount = 80 }
                 ]
             }));
         var completedExpense = await updateResponse.Content.ReadFromJsonAsync<ExpenseResponseDto>();
@@ -288,21 +288,21 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         Assert.NotNull(completedExpense);
         Assert.False(completedExpense.IsDraft);
         var completedBalances = await GetBalancesAsync(data.GroupId);
-        Assert.Equal(30, completedBalances.Single(balance => balance.UserId == ownerId).Balance);
-        Assert.Equal(-30, completedBalances.Single(balance => balance.UserId == memberId).Balance);
+        Assert.Equal(30, completedBalances.Single(balance => balance.MemberId == ownerId).Balance);
+        Assert.Equal(-30, completedBalances.Single(balance => balance.MemberId == memberId).Balance);
     }
 
     [Fact]
     public async Task ExpensePayment_OverpaymentIsAllowedAndBecomesGroupCredit()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         using var paymentResponse = await SendAuthenticatedAsync(
@@ -312,7 +312,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             JsonContent.Create(new CreatePaymentForExpenseRequestDto
             {
                 ExpenseId = expenseId,
-                FromUserId = memberId,
+                FromMemberId = memberId,
                 Amount = 50
             }));
         Assert.Equal(HttpStatusCode.OK, paymentResponse.StatusCode);
@@ -324,15 +324,15 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         var expense = await expenseResponse.Content.ReadFromJsonAsync<ExpenseResponseDto>();
 
         Assert.NotNull(expense);
-        var memberShare = expense.Shares.Single(share => share.UserId == memberId);
+        var memberShare = expense.Shares.Single(share => share.MemberId == memberId);
         Assert.True(memberShare.IsPaid);
         Assert.True(memberShare.IsPaidByPayments);
         Assert.Equal(50, memberShare.PaidAmount);
         Assert.Equal(20, memberShare.OverpaymentAmount);
 
         var balances = await GetBalancesAsync(data.GroupId);
-        Assert.Equal(-20, balances.Single(balance => balance.UserId == ownerId).Balance);
-        Assert.Equal(20, balances.Single(balance => balance.UserId == memberId).Balance);
+        Assert.Equal(-20, balances.Single(balance => balance.MemberId == ownerId).Balance);
+        Assert.Equal(20, balances.Single(balance => balance.MemberId == memberId).Balance);
 
         using var updateResponse = await SendAuthenticatedAsync(
             HttpMethod.Put,
@@ -342,11 +342,11 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             {
                 Title = "Уменьшенная доля при переплате",
                 TotalAmount = 100,
-                PayerId = ownerId,
+                PayerMemberId = ownerId,
                 Shares =
                 [
-                    new ExpenseShareCreateDto { UserId = ownerId, Amount = 80 },
-                    new ExpenseShareCreateDto { UserId = memberId, Amount = 20 }
+                    new ExpenseShareCreateDto { MemberId = ownerId, Amount = 80 },
+                    new ExpenseShareCreateDto { MemberId = memberId, Amount = 20 }
                 ]
             }));
 
@@ -357,20 +357,20 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task ExpenseParticipants_UseExplicitSharesAndCanReturnExpenseToDraft()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            memberId,
+            data.UserIds[GroupTestTelegramIds.Member],
             [(ownerId, 70), (memberId, 30)]);
 
         using var updateResponse = await SendAuthenticatedAsync(
             HttpMethod.Put,
             $"/api/groups/{data.GroupId}/expenses/{expenseId}/participants",
             GroupTestTelegramIds.Member,
-            JsonContent.Create(new ExpenseShareCreateDto { UserId = ownerId, Amount = 20 }));
+            JsonContent.Create(new ExpenseShareCreateDto { MemberId = ownerId, Amount = 20 }));
         using var removeResponse = await SendAuthenticatedAsync(
             HttpMethod.Delete,
             $"/api/groups/{data.GroupId}/expenses/{expenseId}/participants/{ownerId}",
@@ -384,18 +384,18 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             .Include(candidate => candidate.Shares)
             .SingleAsync(candidate => candidate.Id == expenseId);
         Assert.True(expense.IsDraft);
-        Assert.DoesNotContain(expense.Shares, share => share.UserId == ownerId);
-        Assert.Contains(expense.Shares, share => share.UserId == memberId && share.Amount == 30);
+        Assert.DoesNotContain(expense.Shares, share => share.MemberId == ownerId);
+        Assert.Contains(expense.Shares, share => share.MemberId == memberId && share.Amount == 30);
     }
 
     [Fact]
     public async Task DeleteExpense_MemberCanDeleteOwnButCannotDeleteAnotherUsersExpense()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
-        var ownExpenseId = await GroupTestData.SeedExpenseAsync(Database, data.GroupId, ownerId, memberId);
-        var foreignExpenseId = await GroupTestData.SeedExpenseAsync(Database, data.GroupId, ownerId, ownerId);
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
+        var ownExpenseId = await GroupTestData.SeedExpenseAsync(Database, data.GroupId, ownerId, data.UserIds[GroupTestTelegramIds.Member]);
+        var foreignExpenseId = await GroupTestData.SeedExpenseAsync(Database, data.GroupId, ownerId, data.UserIds[GroupTestTelegramIds.Owner]);
 
         using var ownResponse = await SendAuthenticatedAsync(
             HttpMethod.Delete,
@@ -414,13 +414,13 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task DeleteExpense_SoftDeletesLinkedPaymentsAndExcludesThemFromAllCalculations()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         using var createPaymentResponse = await SendAuthenticatedAsync(
@@ -430,7 +430,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             JsonContent.Create(new CreatePaymentForExpenseRequestDto
             {
                 ExpenseId = expenseId,
-                FromUserId = memberId,
+                FromMemberId = memberId,
                 Amount = 30,
                 Description = "Returned after dinner"
             }));
@@ -480,13 +480,13 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task UpdateExpenseTotalAmount_AllowsPayerWithoutAnExplicitShareAndMakesExpenseDraft()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(memberId, 30)]);
 
         using var response = await SendAuthenticatedAsync(
@@ -507,21 +507,21 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task DirectPayment_RejectsSelfTransferAndNonPositiveAmount()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
 
         using var selfResponse = await SendAuthenticatedAsync(
             HttpMethod.Post,
             $"/api/groups/{data.GroupId}/payments/direct",
             GroupTestTelegramIds.Member,
-            JsonContent.Create(new CreateDirectPaymentRequestDto { FromUserId = ownerId, ToUserId = ownerId, Amount = 10 }));
+            JsonContent.Create(new CreateDirectPaymentRequestDto { FromMemberId = ownerId, ToMemberId = ownerId, Amount = 10 }));
         using var zeroResponse = await SendAuthenticatedAsync(
             HttpMethod.Post,
             $"/api/groups/{data.GroupId}/payments/direct",
             GroupTestTelegramIds.Member,
             JsonContent.Create(new CreateDirectPaymentRequestDto
             {
-                FromUserId = ownerId,
-                ToUserId = data.UserIds[GroupTestTelegramIds.Admin],
+                FromMemberId = ownerId,
+                ToMemberId = data.MemberIds[GroupTestTelegramIds.Admin],
                 Amount = 0
             }));
 
@@ -535,8 +535,8 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         var data = await GroupTestData.SeedGroupAsync(Database);
         var requestDto = new CreateDirectPaymentRequestDto
         {
-            FromUserId = data.UserIds[GroupTestTelegramIds.Owner],
-            ToUserId = data.UserIds[GroupTestTelegramIds.Admin],
+            FromMemberId = data.MemberIds[GroupTestTelegramIds.Owner],
+            ToMemberId = data.MemberIds[GroupTestTelegramIds.Admin],
             Amount = 10
         };
 
@@ -570,20 +570,20 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task ExpensePayment_UpdateAndDeleteKeepSharePaidStateInSync()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         using var createResponse = await SendAuthenticatedAsync(
             HttpMethod.Post,
             $"/api/groups/{data.GroupId}/payments/expense",
             GroupTestTelegramIds.Member,
-            JsonContent.Create(new CreatePaymentForExpenseRequestDto { ExpenseId = expenseId, FromUserId = memberId, Amount = 30 }));
+            JsonContent.Create(new CreatePaymentForExpenseRequestDto { ExpenseId = expenseId, FromMemberId = memberId, Amount = 30 }));
         var payment = await createResponse.Content.ReadFromJsonAsync<PaymentResponseDto>();
         Assert.NotNull(payment);
         Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
@@ -609,13 +609,13 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task ManualSettlement_ChangesOnlyShareStatusAndCanBeReverted()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
         var balancesBefore = await GetBalancesAsync(data.GroupId);
 
@@ -628,7 +628,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         Assert.Equal(HttpStatusCode.OK, settleResponse.StatusCode);
         Assert.NotNull(settledExpense);
-        var settledShare = settledExpense.Shares.Single(share => share.UserId == memberId);
+        var settledShare = settledExpense.Shares.Single(share => share.MemberId == memberId);
         Assert.True(settledShare.IsPaid);
         Assert.False(settledShare.IsPaidByPayments);
         Assert.True(settledShare.IsManuallySettled);
@@ -643,7 +643,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         Assert.Equal(HttpStatusCode.OK, revertResponse.StatusCode);
         Assert.NotNull(revertedExpense);
-        var revertedShare = revertedExpense.Shares.Single(share => share.UserId == memberId);
+        var revertedShare = revertedExpense.Shares.Single(share => share.MemberId == memberId);
         Assert.False(revertedShare.IsPaid);
         Assert.False(revertedShare.IsPaidByPayments);
         Assert.False(revertedShare.IsManuallySettled);
@@ -653,13 +653,13 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
     public async Task ManualSettlement_RejectsShareAlreadyPaidByExpensePayments()
     {
         var data = await GroupTestData.SeedGroupAsync(Database);
-        var ownerId = data.UserIds[GroupTestTelegramIds.Owner];
-        var memberId = data.UserIds[GroupTestTelegramIds.Member];
+        var ownerId = data.MemberIds[GroupTestTelegramIds.Owner];
+        var memberId = data.MemberIds[GroupTestTelegramIds.Member];
         var expenseId = await GroupTestData.SeedExpenseAsync(
             Database,
             data.GroupId,
             ownerId,
-            ownerId,
+            data.UserIds[GroupTestTelegramIds.Owner],
             [(ownerId, 70), (memberId, 30)]);
 
         using var paymentResponse = await SendAuthenticatedAsync(
@@ -669,7 +669,7 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
             JsonContent.Create(new CreatePaymentForExpenseRequestDto
             {
                 ExpenseId = expenseId,
-                FromUserId = memberId,
+                FromMemberId = memberId,
                 Amount = 30
             }));
         Assert.Equal(HttpStatusCode.OK, paymentResponse.StatusCode);
@@ -683,7 +683,68 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         Assert.Equal(HttpStatusCode.BadRequest, settlementResponse.StatusCode);
     }
 
-    private async Task<bool> GetShareIsPaidAsync(Guid groupId, Guid expenseId, Guid userId)
+    [Fact]
+    public async Task Guests_CanPayAndOweWithoutAccounts()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        await using var db = GroupTestData.CreateDbContext(Database);
+        var payer = new GroupMember { GroupId = data.GroupId, DisplayName = "Guest payer" };
+        var debtor = new GroupMember { GroupId = data.GroupId, DisplayName = "Guest debtor", ExpectedUsername = "pending" };
+        db.GroupMembers.AddRange(payer, debtor);
+        await db.SaveChangesAsync();
+
+        using var created = await SendAuthenticatedAsync(HttpMethod.Post, $"/api/groups/{data.GroupId}/expenses",
+            GroupTestTelegramIds.Member, JsonContent.Create(new CreateExpenseRequestDto
+            {
+                Title = "Taxi", TotalAmount = 100, PayerMemberId = payer.Id,
+                Shares = [new ExpenseShareCreateDto { MemberId = debtor.Id, Amount = 100 }]
+            }));
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        var expense = await db.Expenses.SingleAsync();
+        Assert.Null(expense.PayerId);
+        Assert.Equal(data.UserIds[GroupTestTelegramIds.Member], expense.CreatedByUserId);
+
+        using var paid = await SendAuthenticatedAsync(HttpMethod.Post, $"/api/groups/{data.GroupId}/payments/expense",
+            GroupTestTelegramIds.Member, JsonContent.Create(new CreatePaymentForExpenseRequestDto
+            {
+                ExpenseId = expense.Id, FromMemberId = debtor.Id, Amount = 35
+            }));
+        Assert.Equal(HttpStatusCode.OK, paid.StatusCode);
+        var balances = await GetBalancesAsync(data.GroupId);
+        Assert.Contains((payer.Id, 65m), balances);
+        Assert.Contains((debtor.Id, -65m), balances);
+        Assert.Equal(0, balances.Sum(b => b.Balance));
+        Assert.False(await db.MemberPermissions.AnyAsync(p => p.MemberId == payer.Id || p.MemberId == debtor.Id));
+        Assert.True(await db.AuditLogEntries.AnyAsync(e => e.SubjectType == "Payment" &&
+            e.NewValuesJson!.Contains("Guest payer") && e.NewValuesJson.Contains("Guest debtor")));
+    }
+
+    [Fact]
+    public async Task RemovedMember_KeepsDebtButLosesAccessAndCannotReceiveNewPayments()
+    {
+        var data = await GroupTestData.SeedGroupAsync(Database);
+        var owner = data.UserIds[GroupTestTelegramIds.Owner];
+        var viewer = data.MemberIds[GroupTestTelegramIds.Viewer];
+        var expense = await GroupTestData.SeedExpenseAsync(Database, data.GroupId,
+            data.MemberIds[GroupTestTelegramIds.Owner], owner, [(viewer, 100)]);
+        using var removed = await SendAuthenticatedAsync(HttpMethod.Delete,
+            $"/api/groups/{data.GroupId}/users/{data.UserIds[GroupTestTelegramIds.Viewer]}", GroupTestTelegramIds.Owner);
+        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+        using var denied = await SendAuthenticatedAsync(HttpMethod.Get,
+            $"/api/groups/{data.GroupId}", GroupTestTelegramIds.Viewer);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var paid = await SendAuthenticatedAsync(HttpMethod.Post, $"/api/groups/{data.GroupId}/payments/expense",
+            GroupTestTelegramIds.Owner, JsonContent.Create(new CreatePaymentForExpenseRequestDto
+            {
+                ExpenseId = expense, FromMemberId = viewer, Amount = 35
+            }));
+        Assert.Equal(HttpStatusCode.BadRequest, paid.StatusCode);
+        var balances = await GetBalancesAsync(data.GroupId);
+        Assert.Contains((viewer, -100m), balances);
+        Assert.Equal(0, balances.Sum(b => b.Balance));
+    }
+
+    private async Task<bool> GetShareIsPaidAsync(Guid groupId, Guid expenseId, Guid memberId)
     {
         using var response = await SendAuthenticatedAsync(
             HttpMethod.Get,
@@ -693,10 +754,10 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(expense);
-        return expense.Shares.Single(share => share.UserId == userId).IsPaid;
+        return expense.Shares.Single(share => share.MemberId == memberId).IsPaid;
     }
 
-    private async Task<IReadOnlyList<(Guid UserId, decimal Balance)>> GetBalancesAsync(Guid groupId)
+    private async Task<IReadOnlyList<(Guid MemberId, decimal Balance)>> GetBalancesAsync(Guid groupId)
     {
         using var response = await SendAuthenticatedAsync(
             HttpMethod.Get,
@@ -707,8 +768,8 @@ public sealed class ExpenseAndPaymentTests(PostgreSqlFixture database) : Integra
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(balance);
         return balance.Balances
-            .OrderBy(item => item.UserId)
-            .Select(item => (item.UserId, item.Balance))
+            .OrderBy(item => item.MemberId)
+            .Select(item => (item.MemberId, item.Balance))
             .ToList();
     }
 
