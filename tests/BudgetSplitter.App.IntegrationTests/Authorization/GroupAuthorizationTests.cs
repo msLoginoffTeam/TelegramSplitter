@@ -127,6 +127,50 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
         Assert.Equal(HttpStatusCode.OK, ownerResponse.StatusCode);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task DeleteGroup_RequiresExactTitleForHistoryAndPreservesOtherGroups(bool linked, bool hidden)
+    {
+        var data = await SeedGroupAsync();
+        var other = await SeedGroupAsync(100);
+        var path = $"/api/groups/{data.GroupId}";
+        var owner = data.UserIds[TelegramIds.Owner];
+        var payer = data.MemberIds[TelegramIds.Owner];
+        var debtor = data.MemberIds[TelegramIds.Member];
+        Guid? expenseId = linked ? await GroupTestData.SeedExpenseAsync(Database, data.GroupId,
+            payer, owner, [(debtor, 100)]) : null;
+        await using var db = CreateDbContext();
+        db.Payments.Add(new Payment
+        {
+            GroupId = data.GroupId, CreatedByUserId = owner, FromMemberId = debtor,
+            ToMemberId = payer, ExpenseId = expenseId, Amount = 25, IsDeleted = hidden
+        });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        using var details = await SendAuthenticatedAsync(HttpMethod.Get, path, TelegramIds.Owner);
+        var group = await details.Content.ReadFromJsonAsync<BudgetSplitter.Common.Dtos.Response.GroupResponseDto>();
+        Assert.True(group!.RequiresDeletionConfirmation);
+        using var missing = await SendAuthenticatedAsync(HttpMethod.Delete, path, TelegramIds.Owner);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        using var wrong = await SendAuthenticatedAsync(HttpMethod.Delete, path, TelegramIds.Owner,
+            JsonContent.Create(new { confirmationTitle = group.Title.ToLowerInvariant() }));
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.True(await db.Payments.IgnoreQueryFilters().AnyAsync(p => p.GroupId == data.GroupId));
+        using var deleted = await SendAuthenticatedAsync(HttpMethod.Delete, path, TelegramIds.Owner,
+            JsonContent.Create(new { confirmationTitle = group.Title }));
+        Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+        Assert.False(await db.Payments.IgnoreQueryFilters().AnyAsync(p => p.GroupId == data.GroupId));
+        Assert.False(await db.Expenses.IgnoreQueryFilters().AnyAsync(e => e.GroupId == data.GroupId));
+        Assert.False(await db.ExpenseShares.IgnoreQueryFilters().AnyAsync(s => s.GroupId == data.GroupId));
+        Assert.False(await db.GroupMembers.AnyAsync(m => m.GroupId == data.GroupId));
+        Assert.Equal(other.GroupId, (await db.Groups.SingleAsync()).Id);
+        Assert.Equal(8, await db.Users.CountAsync());
+        Assert.True(await db.AuditLogEntries.AnyAsync(e => e.GroupId == data.GroupId &&
+            e.SubjectType == "Group" && e.Operation == "Deleted"));
+    }
+
     [Fact]
     public async Task TransferOwnership_ReplacesRoleSetsForPreviousAndNewOwner()
     {
@@ -322,6 +366,12 @@ public sealed class GroupAuthorizationTests(PostgreSqlFixture database) : Integr
         Assert.Equal(HttpStatusCode.OK, await Visit(token, TelegramIds.NonMember, "ANNA_1"));
         var linked = await db.GroupMembers.SingleAsync(m => m.User!.TelegramId == TelegramIds.NonMember);
         Assert.Equal(guest.Id, linked.Id);
+        var grants = await db.MemberPermissions.Where(p => p.MemberId == linked.Id)
+            .Select(p => p.Permission).ToListAsync();
+        Assert.DoesNotContain(GroupPermission.UpdateGroup, grants);
+        Assert.DoesNotContain(GroupPermission.DeleteGroup, grants);
+        Assert.DoesNotContain(GroupPermission.UpdateAnyExpense, grants);
+        Assert.DoesNotContain(GroupPermission.ManagePermissions, grants);
         Assert.Null(linked.ExpectedUsername);
         Assert.Equal(linked.Id, (await db.Expenses.SingleAsync()).PayerMemberId);
         Assert.Equal(HttpStatusCode.OK, await Visit(null, TelegramIds.NonMember, "renamed"));

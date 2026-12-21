@@ -7,6 +7,7 @@ public class GroupResponseDto
 {
     public Guid Id { get; set; }
     public string Title { get; set; } = null!;
+    public bool RequiresDeletionConfirmation { get; set; }
     public long? TelegramChatId { get; set; }
     public List<GroupMemberResponseDto> Members { get; set; } = new();
 }

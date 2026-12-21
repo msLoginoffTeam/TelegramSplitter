@@ -85,6 +85,7 @@ public partial class GroupService : IGroupService
             Id = group.Id,
             Title = group.Title,
             TelegramChatId = group.TelegramChatId,
+            RequiresDeletionConfirmation = await HasFinancialHistoryAsync(groupId),
             Members = group.Members
                 .OrderBy(ug => ug.Name)
                 .Select(ug => new GroupMemberResponseDto
@@ -136,13 +137,34 @@ public partial class GroupService : IGroupService
         await _db.SaveChangesAsync();
     }
 
-    public async Task DeleteGroupAsync(Guid groupId)
-    {
-        var group = await _db.Groups.FindAsync(groupId);
-        if (group == null) return;
-        _db.Groups.Remove(group);
-        await _db.SaveChangesAsync();
-    }
+    private async Task<bool> HasFinancialHistoryAsync(Guid groupId) =>
+        await _db.Groups.IgnoreQueryFilters().AnyAsync(g => g.Id == groupId &&
+            (g.Expenses.Any() || g.Payments.Any()));
+
+    public Task DeleteGroupAsync(Guid groupId, Guid actorId, string? confirmationTitle) =>
+        _db.ExecuteInTransactionAsync(async () =>
+        {
+            // Serialize with ownership transfers, renames and new financial operations.
+            await LockGroupAsync(groupId);
+            var group = await _db.Groups.SingleOrDefaultAsync(g => g.Id == groupId)
+                ?? throw new NotFoundException("Group not found.");
+            if (group.OwnerId != actorId)
+                throw new ForbiddenException("Only the owner can delete a group.");
+
+            if ((confirmationTitle != null || await HasFinancialHistoryAsync(groupId)) &&
+                !string.Equals(group.Title, confirmationTitle, StringComparison.Ordinal))
+                throw new BadRequestException("Confirm deletion with the current group title.");
+
+            // Member foreign keys restrict deletion. Remove dependent operations first,
+            // including hidden rows, then cascade the remaining membership and invite data.
+            _db.Payments.RemoveRange(await _db.Payments.IgnoreQueryFilters()
+                .Where(p => p.GroupId == groupId).ToListAsync());
+            _db.Expenses.RemoveRange(await _db.Expenses.IgnoreQueryFilters()
+                .Where(e => e.GroupId == groupId).Include(e => e.Shares).ToListAsync());
+            await _db.SaveChangesAsync();
+            _db.Groups.Remove(group);
+            await _db.SaveChangesAsync();
+        });
 
     public Task AddUserAsync(Guid groupId, AddGroupUserRequestDto dto) =>
         _db.ExecuteInTransactionAsync(async () =>

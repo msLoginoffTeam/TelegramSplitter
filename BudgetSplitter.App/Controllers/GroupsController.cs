@@ -114,11 +114,15 @@ namespace BudgetSplitter.App.Controllers
         /// Deletes a group.
         /// </summary>
         /// <param name="groupId">ID of the group to delete.</param>
+        /// <param name="confirmation">Exact title for groups with financial history.</param>
         [HttpDelete("{groupId:guid}")]
         [RequireGroupPermission(GroupPermission.DeleteGroup)]
-        public async Task<IActionResult> DeleteGroup(Guid groupId)
+        public async Task<IActionResult> DeleteGroup(Guid groupId,
+            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)]
+            DeleteGroupRequestDto? confirmation = null)
         {
-            await _groupService.DeleteGroupAsync(groupId);
+            var actor = await _currentUser.GetRequiredUserAsync();
+            await _groupService.DeleteGroupAsync(groupId, actor.Id, confirmation?.ConfirmationTitle);
             return Ok();
         }
 
