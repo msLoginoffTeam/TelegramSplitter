@@ -35,6 +35,7 @@ public sealed class AuditMetadataEnricher(IHttpContextAccessor httpContextAccess
             GroupMember membership => membership.GroupId,
             Expense expense => expense.GroupId,
             Payment payment => payment.GroupId,
+            Payout payout => payout.GroupId,
             GroupInvite invite => invite.GroupId,
             _ => (Guid?)null
         };

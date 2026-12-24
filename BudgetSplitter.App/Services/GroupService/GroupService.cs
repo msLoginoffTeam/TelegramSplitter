@@ -162,6 +162,7 @@ public partial class GroupService : IGroupService
             _db.Expenses.RemoveRange(await _db.Expenses.IgnoreQueryFilters()
                 .Where(e => e.GroupId == groupId).Include(e => e.Shares).ToListAsync());
             await _db.SaveChangesAsync();
+            _db.Payouts.RemoveRange(await _db.Payouts.Where(p => p.GroupId == groupId).ToListAsync());
             _db.Groups.Remove(group);
             await _db.SaveChangesAsync();
         });

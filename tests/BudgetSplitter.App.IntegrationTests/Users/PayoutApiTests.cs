@@ -61,7 +61,19 @@ public sealed class PayoutApiTests(PostgreSqlFixture db) : IntegrationTestBase(d
         await Call(Owner, a + "/me", new { bank = "т", value = "89993333333", global = true, resetOverrides = true });
         Assert.Contains("79993333333", await Call(Owner, b));
         Assert.Contains("79991111111", await Call(Viewer, a));
-        Assert.Empty(await context.AuditLogEntries.ToListAsync());
+        await Call(Owner, Me, new { bank = "Т-Банк", value = "89993333333" });
+        var entries = await context.AuditLogEntries.ToListAsync();
+        Assert.Single(entries, e => e.SubjectType == "PayoutBank" && e.GroupId == null);
+        var payouts = entries.Where(e => e.SubjectType == "Payout").ToList();
+        Assert.Equal(4, payouts.Count(e => e.GroupId == null && e.ActorTelegramId == Owner));
+        Assert.Equal(2, payouts.Count(e => e.GroupId == g.GroupId && e.Operation == "Deleted"));
+        Assert.Single(payouts, e => e.GroupId == second.Id && e.Operation == "Deleted");
+        Assert.Single(payouts, e => e.GroupId == g.GroupId && e.ActorTelegramId == Member);
+        Assert.All(payouts, e =>
+        {
+            Assert.Null(e.OldValuesJson);
+            Assert.Null(e.NewValuesJson);
+        });
         var member = await context.GroupMembers.FindAsync(g.MemberIds[Member]);
         member!.RemovedAtUtc = DateTime.UtcNow;
         await context.SaveChangesAsync();
@@ -69,6 +81,19 @@ public sealed class PayoutApiTests(PostgreSqlFixture db) : IntegrationTestBase(d
         Assert.DoesNotContain("79991111111", await Call(Owner, a));
         await Call(Owner, Me, delete: true);
         Assert.DoesNotContain("79993333333", await Call(Owner, b));
+    }
+
+    [Fact]
+    public async Task ConcurrentDuplicateSavesWriteOneBankAndOnePayout()
+    {
+        var g = await GroupTestData.SeedGroupAsync(Database);
+        await Call(Owner, Me);
+        var input = new { bank = "Банк гонка", value = "89991234567" };
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Call(Owner, Me, input)));
+        await using var context = GroupTestData.CreateDbContext(Database);
+        Assert.Single(await context.Payouts.Where(p => p.UserId == g.UserIds[Owner]).ToListAsync());
+        Assert.Single(await context.AuditLogEntries.Where(e => e.SubjectType == "PayoutBank").ToListAsync());
+        Assert.Single(await context.AuditLogEntries.Where(e => e.SubjectType == "Payout").ToListAsync());
     }
 
     [Fact]
@@ -89,7 +114,9 @@ public sealed class PayoutApiTests(PostgreSqlFixture db) : IntegrationTestBase(d
         Assert.Equal("Друг", group.Single(m => m.MemberId == g.MemberIds[Admin]).DisplayName);
         await using var context = GroupTestData.CreateDbContext(Database);
         Assert.Equal("Test", (await context.Users.FindAsync(g.UserIds[Viewer]))!.DisplayName);
-        Assert.Equal(2, await context.AuditLogEntries.CountAsync());
+        Assert.Equal(2, await context.AuditLogEntries.CountAsync(e => e.GroupId == g.GroupId));
+        Assert.Contains(await context.AuditLogEntries.ToListAsync(), e =>
+            e.SubjectType == "User" && e.GroupId == null && e.ActorTelegramId == Viewer);
 
         async Task<IEnumerable<BudgetSplitter.Common.Dtos.Response.GroupMemberResponseDto>> ClientGroup() =>
             System.Text.Json.JsonSerializer.Deserialize<BudgetSplitter.Common.Dtos.Response.GroupResponseDto>(

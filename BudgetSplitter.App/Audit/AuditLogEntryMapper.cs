@@ -17,6 +17,8 @@ public sealed class AuditLogEntryMapper : IAuditEntryMapper<AuditLogEntry>
         change.TryGetExtraValue<string>(AuditMetadataKeys.ActorDisplayName, out var actorDisplayName);
         change.TryGetExtraValue<string>(AuditMetadataKeys.ActorUsername, out var actorUsername);
 
+        // Record scope, actor and operation only. Never persist payment details in history.
+        var omitValues = change.EntityType == typeof(Payout);
         return new AuditLogEntry
         {
             GroupId = groupId == Guid.Empty ? null : groupId,
@@ -26,8 +28,8 @@ public sealed class AuditLogEntryMapper : IAuditEntryMapper<AuditLogEntry>
             SubjectType = change.TableName ?? change.EntityType.Name,
             Operation = change.State.ToString(),
             EntityKeyJson = JsonSerializer.Serialize(change.EntityId),
-            OldValuesJson = SerializeOrNull(change.OldValues),
-            NewValuesJson = SerializeOrNull(change.NewValues)
+            OldValuesJson = omitValues ? null : SerializeOrNull(change.OldValues),
+            NewValuesJson = omitValues ? null : SerializeOrNull(change.NewValues)
         };
     }
 

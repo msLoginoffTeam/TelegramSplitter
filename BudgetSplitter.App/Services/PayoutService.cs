@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Persistence;
 
 namespace BudgetSplitter.App.Services;
@@ -33,26 +35,60 @@ public sealed class PayoutService(AppDbContext db)
         var scope = input.Global ? null : group;
         var (key, name) = PayoutInput.Normalize(input.Bank);
         var value = PayoutInput.Parse(input.Value).Value;
-        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        await WriteAsync(async () =>
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "PayoutBanks" ("Key","Name") VALUES ({key},{name})
-                ON CONFLICT ("Key") DO NOTHING
-                """);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "Payouts" ("Id","UserId","GroupId","BankKey","Value")
-                VALUES ({Guid.NewGuid()},{user},{scope},{key},{value})
-                ON CONFLICT ("UserId","GroupId") DO UPDATE SET
-                    "BankKey" = EXCLUDED."BankKey", "Value" = EXCLUDED."Value"
-                """);
-            if (scope == null && (input.ResetOverrides || group.HasValue))
-                await db.Payouts.Where(p => p.UserId == user && p.GroupId != null &&
-                    (input.ResetOverrides || p.GroupId == group)).ExecuteDeleteAsync();
-            await tx.CommitAsync();
+            if (!await db.PayoutBanks.AnyAsync(bank => bank.Key == key))
+                db.PayoutBanks.Add(new PayoutBank { Key = key, Name = name });
+
+            var reset = scope == null && (input.ResetOverrides || group.HasValue);
+            var rows = await db.Payouts.Where(p => p.UserId == user &&
+                (p.GroupId == scope || (reset && (input.ResetOverrides || p.GroupId == group)))).ToListAsync();
+            var current = rows.SingleOrDefault(p => p.GroupId == scope);
+            if (current == null)
+                db.Payouts.Add(new Payout { UserId = user, GroupId = scope, BankKey = key, Value = value });
+            else
+            {
+                current.BankKey = key;
+                current.Value = value;
+            }
+            if (reset) db.Payouts.RemoveRange(rows.Where(p => p.GroupId != null));
         });
     }
 
     public Task Clear(Guid user, Guid? group) =>
-        db.Payouts.Where(p => p.UserId == user && p.GroupId == group).ExecuteDeleteAsync();
+        WriteAsync(async () =>
+        {
+            var current = await db.Payouts.SingleOrDefaultAsync(p => p.UserId == user && p.GroupId == group);
+            if (current != null) db.Payouts.Remove(current);
+        });
+
+    private Task WriteAsync(Func<Task> update)
+    {
+        var attempts = 0;
+        return db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            // Re-read both scopes on retries; never reuse tracked rows from a rolled-back write.
+            while (true)
+            {
+                if (attempts++ > 0) db.ChangeTracker.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                try
+                {
+                    await update();
+                    await db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                    return;
+                }
+                catch (Exception ex) when (attempts < 3 && ex.GetBaseException() is PostgresException
+                    {
+                        SqlState: PostgresErrorCodes.UniqueViolation,
+                        ConstraintName: "PK_PayoutBanks" or "IX_Payouts_UserId_GroupId"
+                    })
+                {
+                    // A concurrent request created the bank or the first payout for this scope.
+                    // Serialization failures are handled by the provider's execution strategy.
+                }
+            }
+        });
+    }
 }
