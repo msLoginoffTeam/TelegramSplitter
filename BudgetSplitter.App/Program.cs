@@ -1,4 +1,5 @@
 using System.Reflection;
+using BudgetSplitter.App.Services;
 using AuditLogLens;
 using AuditLogLens.Configuration;
 using BudgetSplitter.App.Authentication;
@@ -32,6 +33,7 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 
 builder.Services.AddControllers(options => options.Filters.AddService<GroupPermissionAuthorizationFilter>());
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<PayoutService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.Configure<TelegramAuthOptions>(
     builder.Configuration.GetSection(TelegramAuthOptions.SectionName));
@@ -42,7 +44,10 @@ builder.Services
     .AddScheme<AuthenticationSchemeOptions, TelegramAuthenticationHandler>(
         TelegramAuthDefaults.Scheme,
         _ => { });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options => options.AddPolicy("ManualBackup", policy => policy
+    .RequireAuthenticatedUser()
+    .RequireClaim(TelegramAuthDefaults.TelegramIdClaimType, "220082990")
+    .RequireClaim("telegram_signed", "true")));
 builder.Services.AddSwaggerGen(c =>
 {
     var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";

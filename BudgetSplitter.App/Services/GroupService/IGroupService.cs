@@ -14,6 +14,7 @@ public interface IGroupService
     Task DeleteGroupAsync(Guid groupId, Guid actorId, string? confirmationTitle);
 
     Task CreateMemberAsync(Guid groupId, CreateGroupMemberRequestDto dto);
+    Task RenameMemberAsync(Guid groupId, Guid memberId, Guid actorId, string name);
     Task MergeMembersAsync(Guid groupId, Guid guestId, Guid accountMemberId);
     Task RemoveGuestAsync(Guid groupId, Guid guestId);
     Task AddUserAsync(Guid groupId, AddGroupUserRequestDto dto);

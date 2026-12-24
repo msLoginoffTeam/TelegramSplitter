@@ -28,10 +28,13 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
+      Backup__Queue: /queue
       TelegramAuth__BotToken: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN GitHub Actions secret}
       TelegramAuth__MaxAuthAgeSeconds: ${TELEGRAM_AUTH_MAX_AGE_SECONDS:-86400}
       ConnectionStrings__DefaultConnection: >-
         Host=db;Port=5432;Database=${POSTGRES_DB:-splitterdb};Username=splitter;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD GitHub Actions secret}
+    volumes:
+      - backup-queue:/queue
     ports:
       - "127.0.0.1:${API_PORT:-5050}:8080"
     depends_on:
@@ -43,7 +46,26 @@ services:
         aliases:
           - splitter-api
 
+  manual-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      TZ: ${SPLITTER_TIMEZONE:-Asia/Krasnoyarsk}
+      PGUSER: splitter
+      PGDATABASE: ${POSTGRES_DB:-splitterdb}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD GitHub Actions secret}
+    entrypoint: ["/bin/sh", "/manual-backup.sh"]
+    volumes:
+      - backup-queue:/queue
+      - "${SPLITTER_BACKUPS:-C:/Users/MaximLoginov/SplitterBackups}:/backups"
+      - "${SPLITTER_BACKUP_SCRIPT:-C:/SplitterOps/manual-backup.sh}:/manual-backup.sh:ro"
+
 volumes:
+  backup-queue:
   telegram-splitter-postgres-data:
 
 networks:

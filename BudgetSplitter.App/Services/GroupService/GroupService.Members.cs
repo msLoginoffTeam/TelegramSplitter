@@ -1,4 +1,5 @@
 using AuditLogLens.Changes;
+using BudgetSplitter.Common.Authorization;
 using BudgetSplitter.App.Audit;
 using BudgetSplitter.App.Infrastructure.Database;
 using BudgetSplitter.Common.Dtos.Request;
@@ -34,6 +35,24 @@ public partial class GroupService
             };
             _db.GroupMembers.Add(member);
             await RecordMembershipAsync(member, added: true);
+            await _db.SaveChangesAsync();
+        });
+
+    public Task RenameMemberAsync(Guid groupId, Guid memberId, Guid actorId, string name) =>
+        _db.ExecuteInTransactionAsync(async () =>
+        {
+            await LockGroupAsync(groupId);
+            var active = _db.GroupMembers.Where(m => m.GroupId == groupId && m.RemovedAtUtc == null);
+            var actor = await active.Include(m => m.Permissions).SingleOrDefaultAsync(m => m.UserId == actorId)
+                ?? throw new ForbiddenException("Not a group member.");
+            if (actor.Id != memberId && !actor.Permissions.Any(p => p.Permission == GroupPermission.ManageMembers))
+                throw new ForbiddenException("Cannot rename another member.");
+            var member = await active.SingleOrDefaultAsync(m => m.Id == memberId)
+                ?? throw new NotFoundException("Member not found.");
+            var before = member.Label;
+            if (before == name.Trim()) return;
+            member.Alias = name.Trim();
+            await RecordMemberChangeAsync(groupId, before, member.Label, "Rename");
             await _db.SaveChangesAsync();
         });
 
@@ -74,6 +93,7 @@ public partial class GroupService
 
                 guest.UserId = account.UserId;
                 guest.User = account.User;
+                guest.Alias = account.Alias ?? guest.Alias;
                 guest.JoinedAtUtc = account.JoinedAtUtc ?? DateTime.UtcNow;
                 guest.ExpectedUsername = null;
                 ReplacePermissions(guest, permissions);
@@ -86,7 +106,10 @@ public partial class GroupService
             await _db.SaveChangesAsync();
         });
 
-    private async Task RecordLinkAsync(Guid groupId, string before, string after, bool merged)
+    private Task RecordLinkAsync(Guid groupId, string before, string after, bool merged) =>
+        RecordMemberChangeAsync(groupId, before, after, merged ? "Merge" : "Link");
+
+    private async Task RecordMemberChangeAsync(Guid groupId, string before, string after, string action)
     {
         var change = _auditChangeFactory.CreateManual(
             tableName: nameof(Group), rowKey: groupId, state: AuditChangeState.Modified,
@@ -94,7 +117,7 @@ public partial class GroupService
             newValues: new Dictionary<string, object?>
             {
                 ["Members"] = new[] { after },
-                ["MembershipAction"] = merged ? "Merge" : "Link"
+                ["MembershipAction"] = action
             },
             extraValues: new Dictionary<string, object?> { [AuditMetadataKeys.GroupId] = groupId });
         await _auditPipeline.ProcessAsync(_db, [change]);

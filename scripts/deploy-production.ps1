@@ -37,6 +37,9 @@ function Invoke-CheckedDocker {
 }
 
 $compose = @('compose','-f','compose.production.yml')
+$operationsDirectory = "C:\SplitterOps"
+New-Item -ItemType Directory -Path $operationsDirectory -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manual-backup.sh') -Destination (Join-Path $operationsDirectory 'manual-backup.sh') -Force
 $db = Invoke-CheckedDocker @compose ps -q db
 if (!$db) { throw 'Expected existing production database. Refusing to initialize an empty volume.' }
 if ($env:POSTGRES_DB -and $env:POSTGRES_DB -ne "splitterdb") { throw "Unexpected database name" }
@@ -83,8 +86,9 @@ if ($latest -eq '20260811123208_AddSoftDeleteForOperations') {
     }
     Invoke-CheckedDocker @compose up -d --no-deps --no-build api
 } else {
-    Invoke-CheckedDocker @compose up -d --build --remove-orphans
+    Invoke-CheckedDocker @compose up -d --build --remove-orphans api
 }
+Invoke-CheckedDocker @compose up -d --no-deps --force-recreate manual-backup
 
 $deadline = (Get-Date).AddMinutes(3)
 do {
@@ -97,8 +101,6 @@ do {
 if ($health.status -ne 'ok') { throw 'API did not become healthy' }
 $ErrorActionPreference = 'Continue'
 
-$operationsDirectory = "C:\SplitterOps"
-New-Item -ItemType Directory -Path $operationsDirectory -Force | Out-Null
 foreach ($scriptName in @("backup-production-postgres.ps1", "install-production-backup-task.ps1")) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $scriptName) -Destination (Join-Path $operationsDirectory $scriptName) -Force
 }

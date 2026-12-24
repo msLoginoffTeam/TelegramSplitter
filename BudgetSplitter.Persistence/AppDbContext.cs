@@ -11,6 +11,8 @@ namespace Persistence
         }
 
         public DbSet<User> Users { get; set; } = null!;
+        public DbSet<Payout> Payouts => Set<Payout>();
+        public DbSet<PayoutBank> PayoutBanks => Set<PayoutBank>();
         public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
         public DbSet<MemberPermission> MemberPermissions => Set<MemberPermission>();
         public DbSet<Group> Groups { get; set; } = null!;
@@ -25,6 +27,20 @@ namespace Persistence
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<PayoutBank>(b =>
+            {
+                b.HasKey(x => x.Key);
+                b.HasData(new PayoutBank { Key = "тбанк", Name = "Т-Банк" },
+                    new PayoutBank { Key = "сбер", Name = "Сбер" });
+            });
+            modelBuilder.Entity<Payout>(b =>
+            {
+                b.HasIndex(x => new { x.UserId, x.GroupId }).IsUnique().AreNullsDistinct(false);
+                b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId);
+                b.HasOne<Group>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(x => x.Bank).WithMany().HasForeignKey(x => x.BankKey).OnDelete(DeleteBehavior.Restrict);
+            });
 
             modelBuilder.Entity<GroupMember>(b =>
             {

@@ -59,6 +59,8 @@ Telegram Mini App для совместных расходов: группы, т
 
 ## Доменная семантика
 
+Реквизиты: Payouts привязаны к аккаунту с необязательным GroupId; групповая запись перекрывает общую. PayoutBanks — общий справочник нормализованных названий. Доступ только к своим данным или действующим реквизитам активных участников группы с ViewGroup. Значения не включать в аудит. Реквизиты хранятся открыто, включая дампы. Ограничить доступ к резервным копиям. Имя в группе (Alias) меняет сам участник или ManageMembers, независимо от профиля Telegram.
+
 - `Group` — агрегат совместных расходов, опционально связан с Telegram-чатом.
 - `Expense.CreatedBy` — плательщик траты.
 - `ExpenseShare` — явно назначенная доля участника. У обычной траты сумма долей равна сумме траты; если сумма меньше, это `Expense.IsDraft`. Нераспределённая часть не записывается как фиктивная доля плательщика.
@@ -97,11 +99,13 @@ Backend, Mini App и Telegram adapter развиваются в отдельны
 
 Frontend не пишет API-контракты вручную: OpenAPI snapshot и TypeScript/React Query client генерируются скриптом. Backend `docker-compose.yml` поднимает только db+api; frontend имеет независимый Compose и настраивает адрес API через `API_UPSTREAM`. Подробности: `docs/LOCAL_DEVELOPMENT.md`.
 
-Для production есть отдельный `compose.production.yml`: API и frontend соединяются внешней Docker-сетью `splitter-internal`, PostgreSQL не публикуется, frontend получает публичный HTTPS только через Tailscale Funnel. Push в `main` после тестов разворачивается self-hosted GitHub Actions runner с label `splitter-prod`. Полная инструкция: `docs/DEPLOYMENT_WINDOWS.md`.
+Для production есть отдельный `compose.production.yml`: API и frontend соединяются внешней Docker-сетью `splitter-internal`, PostgreSQL не публикуется. Публичный HTTPS-маршрут Mini App проходит через Cloudflare, затем Tailscale Funnel, к frontend на Windows-хосте. Cloudflare оставлен перед Funnel из-за подтверждённой несовместимости прямого Funnel-доступа у пользователя со старым Android. Push в `main` после тестов разворачивается self-hosted GitHub Actions runner с label `splitter-prod`. Полная инструкция: `docs/DEPLOYMENT_WINDOWS.md`.
 
 Логические backups production PostgreSQL выполняются Windows Task Scheduler из `C:\SplitterOps\backup-production-postgres.ps1`; этот постоянный путь обновляется backend-deploy'ем и не зависит от runner `_work`. Архивы `pg_dump -Fc` сохраняются на host вне Docker volume и ротируются по схеме 3 daily / 4 weekly / 6 monthly. Инструкция и путь к восстановлению: `docs/DEPLOYMENT_WINDOWS.md`.
 
 ## Направление реализации
+
+Ручная копия: POST /api/backups и GET статуса доступны только подписанному аккаунту оператора. API пишет сигнал в отдельный Docker volume, не получает доступ к архивам. manual-backup проверяет pg_dump через pg_restore --list и публикует splitterdb_*_manual.dump. Ротация общая при следующем успешном плановом запуске.
 
 1. Изменения backend и frontend сейчас ведутся прямо в `main`.
 2. Backend P0 завершён: group authorization, денежные инварианты, транзакции и constraints в БД покрыты тестами.

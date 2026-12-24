@@ -9,7 +9,9 @@ public sealed class GroupMember
     public Guid? UserId { get; set; }
     public User? User { get; set; }
     public ICollection<MemberPermission> Permissions { get; init; } = new List<MemberPermission>();
-    public string? Name => User?.DisplayName ?? DisplayName;
+    [System.ComponentModel.DataAnnotations.MaxLength(200)]
+    public string? Alias { get; set; }
+    public string? Name => Alias ?? User?.DisplayName ?? DisplayName;
     public string? Username => User?.Username ?? ExpectedUsername;
     public string Label => Name ?? (Username is null ? User?.TelegramId.ToString() ?? Id.ToString() : $"@{Username}");
     public string? DisplayName { get; set; }

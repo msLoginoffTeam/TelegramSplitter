@@ -139,6 +139,15 @@ namespace BudgetSplitter.App.Controllers
             return Ok();
         }
 
+        [HttpPut("{groupId:guid}/members/{memberId:guid}/name")]
+        [RequireGroupPermission(GroupPermission.ViewGroup)]
+        public async Task<IActionResult> RenameMember(Guid groupId, Guid memberId, RenameMemberRequestDto dto)
+        {
+            var actor = await _currentUser.GetRequiredUserAsync();
+            await _groupService.RenameMemberAsync(groupId, memberId, actor.Id, dto.DisplayName);
+            return Ok();
+        }
+
         [HttpPost("{groupId:guid}/members/{guestId:guid}/merge/{accountMemberId:guid}")]
         [RequireGroupPermission(GroupPermission.ManageMembers)]
         public async Task<IActionResult> MergeMembers(Guid groupId, Guid guestId, Guid accountMemberId)

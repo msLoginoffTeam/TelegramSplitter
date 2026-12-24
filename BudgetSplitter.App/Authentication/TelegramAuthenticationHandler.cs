@@ -69,6 +69,7 @@ public sealed class TelegramAuthenticationHandler : AuthenticationHandler<Authen
         };
         if (includeProfileClaims)
         {
+            claims.Add(new Claim("telegram_signed", "true"));
             claims.Add(new Claim(TelegramAuthDefaults.TelegramDisplayNameClaimType, profile.DisplayName ?? string.Empty));
             claims.Add(new Claim(TelegramAuthDefaults.TelegramUsernameClaimType, profile.Username ?? string.Empty));
         }

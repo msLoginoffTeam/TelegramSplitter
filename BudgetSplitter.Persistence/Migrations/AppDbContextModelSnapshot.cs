@@ -252,6 +252,10 @@ namespace Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Alias")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<DateTime?>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -396,6 +400,66 @@ namespace Persistence.Migrations
                             t.HasCheckConstraint("CK_Payments_DifferentMembers", " \"FromMemberId\" <> \"ToMemberId\" ");
 
                             t.HasCheckConstraint("CK_Payments_DifferentUsers", "\"FromUserId\" <> \"ToUserId\"");
+                        });
+                });
+
+            modelBuilder.Entity("Persistence.Payout", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BankKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BankKey");
+
+                    b.HasIndex("GroupId");
+
+                    b.HasIndex("UserId", "GroupId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("UserId", "GroupId"), false);
+
+                    b.ToTable("Payouts");
+                });
+
+            modelBuilder.Entity("Persistence.PayoutBank", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("PayoutBanks");
+
+                    b.HasData(
+                        new
+                        {
+                            Key = "тбанк",
+                            Name = "Т-Банк"
+                        },
+                        new
+                        {
+                            Key = "сбер",
+                            Name = "Сбер"
                         });
                 });
 
@@ -642,6 +706,28 @@ namespace Persistence.Migrations
                     b.Navigation("ToMember");
 
                     b.Navigation("ToUser");
+                });
+
+            modelBuilder.Entity("Persistence.Payout", b =>
+                {
+                    b.HasOne("Persistence.PayoutBank", "Bank")
+                        .WithMany()
+                        .HasForeignKey("BankKey")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Persistence.Group", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Persistence.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Bank");
                 });
 
             modelBuilder.Entity("Persistence.UserGroup", b =>

@@ -27,10 +27,12 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
         {
             DbAdapter = DbAdapter.Postgres,
             SchemasToInclude = ["public"],
-            TablesToIgnore = [new Table("__EFMigrationsHistory")]
+            TablesToIgnore = [new Table("__EFMigrationsHistory"), new Table("PayoutBanks")]
         });
 
         await _respawner.ResetAsync(connection);
+        await using var cleanup = new NpgsqlCommand("""DELETE FROM "PayoutBanks" WHERE "Key" NOT IN ('тбанк','сбер')""", connection);
+        await cleanup.ExecuteNonQueryAsync();
     }
 
     public Task DisposeAsync() => _container.DisposeAsync().AsTask();
